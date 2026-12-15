@@ -30,3 +30,39 @@ export async function createGarden(name: string, town: string): Promise<Garden> 
 	if (error) throw new Error(error.message);
 	return data;
 }
+
+// Un jardin précis, par son identifiant
+export async function getGarden(id: string): Promise<Garden> {
+	const { data, error } = await supabase
+		.from('gardens')
+		.select('id, name, town')
+		.eq('id', id) // where id = …
+		.single();
+	if (error?.code === 'PGRST116') throw new Error('Jardin introuvable.'); // aucune ligne
+	if (error) throw new Error(error.message);
+	return data;
+}
+
+// Un membre d'un jardin, tel que la fonction SQL le renvoie
+export type Member = {
+	user_id: string;
+	email: string;
+	role: 'owner' | 'member'; // propriétaire ou simple membre
+};
+
+// Les membres d'un jardin, avec leur e-mail (fonction SQL list_garden_members)
+export async function listMembers(gardenId: string): Promise<Member[]> {
+	const { data, error } = await supabase.rpc('list_garden_members', { target_garden: gardenId });
+	if (error) throw new Error(error.message);
+	return data;
+}
+
+// Ajoute un membre par son e-mail (fonction SQL add_garden_member).
+// Les messages d'erreur, en français, viennent de la fonction SQL.
+export async function addMember(gardenId: string, email: string): Promise<void> {
+	const { error } = await supabase.rpc('add_garden_member', {
+		target_garden: gardenId,
+		member_email: email
+	});
+	if (error) throw new Error(error.message);
+}

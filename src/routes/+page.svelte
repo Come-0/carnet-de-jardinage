@@ -1,5 +1,6 @@
 <!-- Page d'accueil : mes jardins -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { session } from '#lib/session.svelte.ts';
 	import { listGardens, createGarden, type Garden } from '#lib/data/gardens.ts';
 
@@ -48,7 +49,10 @@
 	<h2>Mes jardins</h2>
 	<ul>
 		{#each gardens as garden (garden.id)}
-			<li>{garden.name}{#if garden.town} ({garden.town}){/if}</li>
+			<li>
+				<a href={resolve('/jardins/[id]', { id: garden.id })}>{garden.name}</a>
+				{#if garden.town} ({garden.town}){/if}
+			</li>
 		{:else}
 			<li>Aucun jardin pour l'instant.</li>
 		{/each}
