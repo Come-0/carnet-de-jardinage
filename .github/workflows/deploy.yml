@@ -28,19 +28,14 @@ jobs:
       - name: Construire l'appli
         env:
           BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          PUBLIC_SUPABASE_URL: ${{ vars.PUBLIC_SUPABASE_URL }}
+          PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
         run: npm run build
 
       - name: Préparer les fichiers à publier
         uses: actions/upload-pages-artifact@v5
         with:
           path: build/
-
-      - name: Construire l'appli
-        env:
-          BASE_PATH: ${{ steps.pages.outputs.base_path }}
-          PUBLIC_SUPABASE_URL: ${{ vars.PUBLIC_SUPABASE_URL }}
-          PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
-        run: npm run build
 
   # 2e étape : publier ce qui a été fabriqué
   deploy:
