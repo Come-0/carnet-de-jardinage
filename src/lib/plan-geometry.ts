@@ -10,11 +10,14 @@
 export type RectShape = { type: 'rect'; x: number; y: number; w: number; h: number };
 // Un cercle : centre (x, y), rayon r
 export type CircleShape = { type: 'circle'; x: number; y: number; r: number };
+// Un polygone : des points reliés dans l'ordre, le dernier revenant au premier
+// (une zone tracée point par point, en L par exemple)
+export type PolygonShape = { type: 'polygon'; points: Point[] };
 
-// Une forme est l'une OU l'autre. Le champ `type` permet de savoir laquelle :
+// Une forme est l'une des trois. Le champ `type` permet de savoir laquelle :
 // après un `if (shape.type === 'circle')`, TypeScript sait que shape a un r.
 // C'est ce que la base range dans les colonnes `shape` (en jsonb).
-export type Shape = RectShape | CircleShape;
+export type Shape = RectShape | CircleShape | PolygonShape;
 
 // Un point du plan
 export type Point = { x: number; y: number };
@@ -64,24 +67,56 @@ export function circleFromPoints(center: Point, edge: Point): CircleShape {
 // Une forme décalée de (dx, dy). `...shape` recopie tous les champs, puis on
 // remplace x et y : la forme d'origine n'est pas modifiée.
 export function translate(shape: Shape, dx: number, dy: number): Shape {
+	if (shape.type === 'polygon') {
+		// Un polygone : on décale chacun de ses points
+		return { type: 'polygon', points: shape.points.map((p) => ({ x: tidy(p.x + dx), y: tidy(p.y + dy) })) };
+	}
 	return { ...shape, x: tidy(shape.x + dx), y: tidy(shape.y + dy) };
 }
 
 // Le rectangle qui entoure une forme (pour un cercle : le carré autour)
 export function bounds(shape: Shape): RectShape {
 	if (shape.type === 'rect') return shape;
+	if (shape.type === 'polygon') {
+		// Les plus petits et plus grands x et y de tous les points.
+		// `...xs` « étale » la liste : Math.min(...[3, 1, 2]) = Math.min(3, 1, 2)
+		const xs = shape.points.map((p) => p.x);
+		const ys = shape.points.map((p) => p.y);
+		const x = Math.min(...xs);
+		const y = Math.min(...ys);
+		return { type: 'rect', x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+	}
 	return { type: 'rect', x: shape.x - shape.r, y: shape.y - shape.r, w: 2 * shape.r, h: 2 * shape.r };
 }
 
-// Le centre d'une forme
+// Le centre d'une forme (pour un polygone : le centre du rectangle qui l'entoure)
 export function center(shape: Shape): Point {
 	if (shape.type === 'circle') return { x: shape.x, y: shape.y };
-	return { x: shape.x + shape.w / 2, y: shape.y + shape.h / 2 };
+	const box = bounds(shape);
+	return { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+}
+
+// Le point est-il dans le polygone ? On part du point vers la droite, à
+// l'horizontale, et on compte les côtés traversés : un nombre impair veut dire
+// qu'on était dedans (on sort une fois), un nombre pair qu'on était dehors.
+function insidePolygon(points: Point[], point: Point): boolean {
+	let inside = false;
+	// j est le point précédent de i (pour i = 0, c'est le dernier point)
+	for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+		const a = points[i];
+		const b = points[j];
+		const crossesHeight = a.y > point.y !== b.y > point.y; // le côté passe à la hauteur du point
+		if (crossesHeight && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x) {
+			inside = !inside;
+		}
+	}
+	return inside;
 }
 
 // Le point est-il dans la forme ?
 export function contains(shape: Shape, point: Point): boolean {
 	if (shape.type === 'circle') return distance(point, shape) <= shape.r;
+	if (shape.type === 'polygon') return insidePolygon(shape.points, point);
 	return (
 		point.x >= shape.x &&
 		point.x <= shape.x + shape.w &&
@@ -126,6 +161,8 @@ export function toAbsolute(shape: Shape, locationShape: Shape): Shape {
 export type Handle = { point: Point; anchor: Point | null };
 
 export function handlesOf(shape: Shape): Handle[] {
+	// Un polygone se modifie par ses sommets (voir midpoints plus bas), pas par des coins
+	if (shape.type === 'polygon') return [];
 	if (shape.type === 'circle') {
 		return [{ point: { x: shape.x + shape.r, y: shape.y }, anchor: null }]; // sur le bord droit
 	}
@@ -140,7 +177,7 @@ export function handlesOf(shape: Shape): Handle[] {
 	return corners.map((corner, i) => ({ point: corner, anchor: corners[(i + 2) % 4] }));
 }
 
-// --- Contour du jardin (un polygone : une liste de points reliés dans l'ordre) ---
+// --- Polygones : contour du jardin et zones tracées point par point ---
 
 // Le format attendu par l'attribut SVG points : « x1,y1 x2,y2 x3,y3 »
 export function toSvgPoints(points: Point[]): string {
@@ -153,6 +190,19 @@ export function midpoints(points: Point[]): Point[] {
 		const next = points[(i + 1) % points.length];
 		return { x: tidy((p.x + next.x) / 2), y: tidy((p.y + next.y) / 2) };
 	});
+}
+
+// Les côtés d'une ligne brisée : le milieu et la longueur de chacun.
+// closed = true : on ajoute le côté qui revient du dernier point au premier.
+export function sides(points: Point[], closed: boolean): { middle: Point; length: number }[] {
+	const count = closed ? points.length : points.length - 1;
+	const result: { middle: Point; length: number }[] = [];
+	for (let i = 0; i < count; i++) {
+		const a = points[i];
+		const b = points[(i + 1) % points.length];
+		result.push({ middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, length: distance(a, b) });
+	}
+	return result;
 }
 
 // --- Texte ---

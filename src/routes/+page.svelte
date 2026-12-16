@@ -5,6 +5,7 @@
 	import { listGardens, createGarden, type Garden } from '#lib/data/gardens.ts';
 	import { exportAllData, downloadJson } from '#lib/data/export.ts';
 	import { today } from '#lib/format.ts';
+	import { refreshGardens } from '#lib/gardens.svelte.ts';
 
 	// La liste des jardins : vide au départ, remplie quand Supabase répond
 	let gardens = $state<Garden[]>([]);
@@ -32,6 +33,7 @@
 		try {
 			const garden = await createGarden(name, town);
 			gardens = [...gardens, garden]; // ajoute le nouveau jardin à la liste
+			refreshGardens(); // et un onglet de plus dans l'en-tête
 			name = '';
 			town = '';
 		} catch (error) {

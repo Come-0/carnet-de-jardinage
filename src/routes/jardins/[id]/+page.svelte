@@ -84,19 +84,9 @@
 	{/each}
 {/snippet}
 
-<p><a href={resolve('/')}>← Mes jardins</a></p>
 
 {#if garden}
 	<h1>{garden.name}</h1>
-	<p>
-		<a href={resolve('/jardins/[id]/plan', { id: gardenId })}>Plan</a>
-		·
-		<a href={resolve('/jardins/[id]/plantations/nouvelle', { id: gardenId })}>+ Nouvelle plantation</a>
-		·
-		<a href={resolve('/jardins/[id]/a-cloturer', { id: gardenId })}>À clôturer</a>
-		·
-		<a href={resolve('/jardins/[id]/reglages', { id: gardenId })}>Réglages du jardin</a>
-	</p>
 
 	{#each zones as zone (zone.id)}
 		<h2>

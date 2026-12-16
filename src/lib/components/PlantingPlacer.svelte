@@ -131,7 +131,7 @@
 		{plantings}
 		selected={{ kind: 'plantings', id: current.id }}
 		editing={true}
-		clickRadius={0.1}
+		clickShape={(point) => ({ type: 'circle', x: point.x, y: point.y, r: 0.1 })}
 		focus={location?.shape ?? null}
 		ondraw={handleDraw}
 	/>

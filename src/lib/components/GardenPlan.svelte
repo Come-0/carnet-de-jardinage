@@ -16,8 +16,10 @@
 	  déplace la vue ;
 	- édition : glisser trace une forme pour l'élément choisi ; dans sa forme, on la
 	  déplace ; sur une poignée blanche, on la redimensionne ;
-	- contour du jardin : chaque clic pose un sommet ; ensuite, les poignées
-	  déplacent les sommets et les petits ronds au milieu des côtés en ajoutent.
+	- polygone (contour du jardin, zone tracée point par point) : chaque clic pose
+	  un sommet ; ensuite, les poignées déplacent les sommets et les petits ronds
+	  au milieu des côtés en ajoutent.
+	En édition, les longueurs s'affichent en rouge pendant qu'on trace.
 -->
 <script lang="ts">
 	import {
@@ -35,6 +37,7 @@
 		midpoints,
 		fitFont,
 		toAbsolute,
+		sides,
 		SNAP,
 		type Shape,
 		type Point
@@ -49,6 +52,7 @@
 		type PlanItem
 	} from '#lib/data/plan.ts';
 	import type { PlantingStatus } from '#lib/data/plantings.ts';
+	import { formatNumber } from '#lib/format.ts';
 
 	type Props = {
 		width: number; // largeur du cadre en mètres
@@ -59,14 +63,16 @@
 		plantings: PlanPlanting[];
 		selected?: PlanItem | null; // l'élément mis en évidence, et à tracer en édition
 		editing?: boolean; // mode édition
-		drawAs?: 'rect' | 'circle'; // forme tracée en glissant
-		clickRadius?: number | null; // en édition, un simple clic pose un cercle de ce rayon (null : rien)
+		drawAs?: 'rect' | 'circle' | 'polygon'; // forme tracée (en glissant, ou point par point)
+		// En édition, ce qu'un simple clic pose à l'endroit cliqué (null : rien).
+		// C'est une fonction : la page décide (un pied, un pot, un bac à ses dimensions…)
+		clickShape?: ((point: Point) => Shape) | null;
 		focus?: Shape | null; // la vue se centre sur cette forme (null : tout le jardin)
-		outlineDraft?: Point[] | null; // contour en cours de tracé, point par point
+		polygonDraft?: Point[] | null; // polygone en cours de tracé, point par point
 		onselect?: (item: PlanItem | null) => void; // une forme touchée (consultation)
 		ondraw?: (shape: Shape) => void; // une forme tracée, déplacée ou redimensionnée
-		onpoint?: (point: Point) => void; // un clic pendant le tracé du contour
-		onoutline?: (points: Point[]) => void; // le contour modifié avec les poignées
+		onpoint?: (point: Point) => void; // un clic pendant le tracé d'un polygone
+		onpolygon?: (points: Point[]) => void; // les sommets modifiés avec les poignées
 	};
 	// `= valeur` : la valeur par défaut quand la page ne fournit pas ce paramètre
 	let {
@@ -79,13 +85,13 @@
 		selected = null,
 		editing = false,
 		drawAs = 'rect',
-		clickRadius = null,
+		clickShape = null,
 		focus = null,
-		outlineDraft = null,
+		polygonDraft = null,
 		onselect,
 		ondraw,
 		onpoint,
-		onoutline
+		onpolygon
 	}: Props = $props();
 
 	// Un identifiant unique pour ce plan (sert au découpage de la grille, plus bas)
@@ -220,6 +226,13 @@
 		return planting?.shape ? plantingShapeOnPlan(planting, locations) : null;
 	});
 
+	// Le polygone dont on modifie les sommets : le contour du jardin s'il est
+	// choisi, sinon la forme de l'élément choisi si c'est un polygone
+	const editingOutline = $derived(selected?.kind === 'outline');
+	const editablePoints = $derived(
+		editingOutline ? outline : selectedShape?.type === 'polygon' ? selectedShape.points : null
+	);
+
 	// ================================================================
 	// Les gestes
 	// ================================================================
@@ -231,17 +244,19 @@
 		| { mode: 'draw'; start: Point } // tracer une nouvelle forme
 		| { mode: 'move'; start: Point; original: Shape } // déplacer la forme
 		| { mode: 'resize'; anchor: Point | null; original: Shape } // tirer une poignée
-		| { mode: 'vertex'; index: number; points: Point[] } // déplacer un sommet du contour
+		| { mode: 'vertex'; index: number; points: Point[] } // déplacer un sommet d'un polygone
 		| { mode: 'pan'; startX: number; startY: number; view0: View; target: EventTarget | null; moved: boolean };
 	let drag = $state<Drag | null>(null);
 	let draft = $state<Shape | null>(null); // la forme pendant le geste, en pointillés
-	let outlineEdit = $state<Point[] | null>(null); // le contour pendant qu'on tire un sommet
-	let hover = $state<Point | null>(null); // la souris, pendant le tracé du contour
+	let vertexEdit = $state<Point[] | null>(null); // les sommets pendant qu'on en tire un
+	let hover = $state<Point | null>(null); // la souris, pendant le tracé d'un polygone
 
 	// La forme à montrer pour l'élément choisi : le brouillon pendant un geste
 	const currentShape = $derived(draft ?? selectedShape);
+	// Les sommets à montrer avec leurs poignées : ceux qu'on tire, sinon ceux de la base
+	const shownPoints = $derived(vertexEdit ?? editablePoints);
 	// Le contour à montrer : celui qu'on modifie, sinon celui de la base
-	const shownOutline = $derived(outlineEdit ?? outline);
+	const shownOutline = $derived(editingOutline && vertexEdit ? vertexEdit : outline);
 
 	// Les poignées sont saisissables jusqu'à 14 pixels autour (assez pour un doigt)
 	const hitRadius = $derived(px(14));
@@ -290,32 +305,31 @@
 		const raw = rawPoint(event); // pour viser les poignées, sans aimantation
 		const p = pointerToPlan(event);
 
-		if (selected?.kind === 'outline') {
-			if (outlineDraft) {
-				// Tracé du contour : chaque clic pose un sommet ; cliquer sur le premier ferme
-				const first = outlineDraft[0];
-				const closing = first && outlineDraft.length >= 3 && distance(first, raw) < hitRadius;
-				onpoint?.(closing ? first : p);
-				return;
-			}
-			if (outline) {
-				const vertex = outline.findIndex((point) => distance(point, raw) < hitRadius);
-				if (vertex >= 0) {
-					drag = { mode: 'vertex', index: vertex, points: outline };
-					capture(event);
-					return;
-				}
-				// Un milieu de côté : on insère un nouveau sommet juste après le point i
-				const middle = midpoints(outline).findIndex((point) => distance(point, raw) < hitRadius);
-				if (middle >= 0) {
-					const points = [...outline.slice(0, middle + 1), p, ...outline.slice(middle + 1)];
-					drag = { mode: 'vertex', index: middle + 1, points };
-					outlineEdit = points;
-					capture(event);
-				}
-			}
+		if (polygonDraft) {
+			// Tracé d'un polygone : chaque clic pose un sommet ; cliquer sur le premier ferme
+			const first = polygonDraft[0];
+			const closing = first && polygonDraft.length >= 3 && distance(first, raw) < hitRadius;
+			onpoint?.(closing ? first : p);
 			return;
 		}
+		if (editablePoints) {
+			const vertex = editablePoints.findIndex((point) => distance(point, raw) < hitRadius);
+			if (vertex >= 0) {
+				drag = { mode: 'vertex', index: vertex, points: editablePoints };
+				capture(event);
+				return;
+			}
+			// Un milieu de côté : on insère un nouveau sommet juste après le point i
+			const middle = midpoints(editablePoints).findIndex((point) => distance(point, raw) < hitRadius);
+			if (middle >= 0) {
+				const points = [...editablePoints.slice(0, middle + 1), p, ...editablePoints.slice(middle + 1)];
+				drag = { mode: 'vertex', index: middle + 1, points };
+				vertexEdit = points;
+				capture(event);
+				return;
+			}
+		}
+		if (editingOutline) return; // le contour ne se déplace pas en entier
 
 		if (!selected) return;
 		const current = selectedShape;
@@ -334,13 +348,14 @@
 				return;
 			}
 		}
+		if (drawAs === 'polygon') return; // un polygone se trace clic par clic (polygonDraft)
 		drag = { mode: 'draw', start: p };
 		draft = null;
 		capture(event);
 	}
 
 	function handlePointerMove(event: PointerEvent) {
-		if (editing && outlineDraft) hover = pointerToPlan(event);
+		if (editing && polygonDraft) hover = pointerToPlan(event);
 		if (!drag) return;
 		if (drag.mode === 'pan') {
 			const dx = event.clientX - drag.startX;
@@ -355,7 +370,9 @@
 		const p = pointerToPlan(event);
 		if (drag.mode === 'vertex') {
 			const index = drag.index;
-			outlineEdit = drag.points.map((point, i) => (i === index ? p : point));
+			vertexEdit = drag.points.map((point, i) => (i === index ? p : point));
+			// Une zone : on montre sa forme modifiée (le contour, lui, suit shownOutline)
+			if (!editingOutline) draft = { type: 'polygon', points: vertexEdit };
 		} else if (drag.mode === 'move') {
 			draft = translate(drag.original, p.x - drag.start.x, p.y - drag.start.y);
 		} else if (drag.mode === 'resize') {
@@ -381,18 +398,19 @@
 			return;
 		}
 		if (finished.mode === 'vertex') {
-			const points = outlineEdit;
-			outlineEdit = null;
+			const points = vertexEdit;
+			vertexEdit = null;
+			draft = null;
 			// JSON.stringify transforme en texte : un moyen simple de comparer deux listes
-			if (points && JSON.stringify(points) !== JSON.stringify(outline)) onoutline?.(points);
+			if (points && JSON.stringify(points) !== JSON.stringify(editablePoints)) onpolygon?.(points);
 			return;
 		}
 
 		let result = draft;
 		draft = null;
-		// Un simple clic, sans glisser : un petit cercle si la page l'a demandé
-		if (finished.mode === 'draw' && !result && clickRadius) {
-			result = { type: 'circle', x: finished.start.x, y: finished.start.y, r: clickRadius };
+		// Un simple clic, sans glisser : la forme que la page a prévue, s'il y en a une
+		if (finished.mode === 'draw' && !result && clickShape) {
+			result = clickShape(finished.start);
 		}
 		// Un rectangle trop fin (moins de 10 cm) ne compte pas
 		if (result?.type === 'rect' && (result.w < SNAP || result.h < SNAP)) result = null;
@@ -406,7 +424,7 @@
 	function handlePointerCancel() {
 		drag = null;
 		draft = null;
-		outlineEdit = null;
+		vertexEdit = null;
 	}
 
 	// Un toucher en consultation : chaque forme porte data-kind et data-id ; closest()
@@ -426,10 +444,40 @@
 		zoomBy(event.deltaY < 0 ? 1.25 : 1 / 1.25, rawPoint(event));
 	}
 
-	// L'élément choisi est caché pendant qu'on le déplace ou le redimensionne
+	// L'élément choisi est caché pendant qu'on le déplace ou le modifie (son brouillon le remplace)
 	function hidden(item: PlanItem): boolean {
-		return (drag?.mode === 'move' || drag?.mode === 'resize') && sameItem(item, selected);
+		const reshaping =
+			drag?.mode === 'move' || drag?.mode === 'resize' || (drag?.mode === 'vertex' && !editingOutline);
+		return reshaping && sameItem(item, selected);
 	}
+
+	// ================================================================
+	// Les longueurs, en édition
+	// ================================================================
+	// Pendant un tracé : la longueur de chaque côté posé et de celui qui suit la
+	// souris ; ensuite, les côtés du polygone choisi, ou les dimensions du
+	// rectangle (largeur × hauteur) ou du cercle (diamètre).
+	type LengthLabel = { x: number; y: number; text: string };
+	const lengthLabels = $derived.by((): LengthLabel[] => {
+		if (!editing) return [];
+		const meters = (value: number) => `${formatNumber(value)} m`;
+		const onSides = (points: Point[], closed: boolean) =>
+			sides(points, closed)
+				.filter((side) => side.length > 0)
+				.map((side) => ({ x: side.middle.x, y: side.middle.y - px(5), text: meters(side.length) }));
+		if (polygonDraft) {
+			return onSides(hover && polygonDraft.length > 0 ? [...polygonDraft, hover] : polygonDraft, false);
+		}
+		if (shownPoints) return onSides(shownPoints, true);
+		if (!currentShape) return [];
+		const box = bounds(currentShape);
+		const text =
+			currentShape.type === 'circle'
+				? `Ø ${meters(currentShape.r * 2)}`
+				: `${formatNumber(box.w)} × ${meters(box.h)}`;
+		// Sous la forme : au-dessus, il y a déjà le nom de l'emplacement
+		return [{ x: box.x + box.w / 2, y: box.y + box.h + px(15), text }];
+	});
 
 	// ================================================================
 	// Les noms
@@ -464,6 +512,14 @@
 			cx={shape.x}
 			cy={shape.y}
 			r={shape.r}
+			class={cls}
+			class:selected={isSelected}
+			data-kind={item?.kind}
+			data-id={item?.id}
+		/>
+	{:else if shape.type === 'polygon'}
+		<polygon
+			points={toSvgPoints(shape.points)}
 			class={cls}
 			class:selected={isSelected}
 			data-kind={item?.kind}
@@ -639,26 +695,34 @@
 				{/each}
 			{/if}
 
-			<!-- Le contour : ses sommets, et les milieux de côtés pour en ajouter -->
-			{#if editing && selected?.kind === 'outline' && !outlineDraft && shownOutline}
-				{#each midpoints(shownOutline) as point, i (i)}
+			<!-- Un polygone (contour ou zone) : ses sommets, et les milieux de côtés pour en ajouter -->
+			{#if editing && !polygonDraft && shownPoints}
+				{#each midpoints(shownPoints) as point, i (i)}
 					<circle cx={point.x} cy={point.y} r={px(4)} class="handle middle" />
 				{/each}
-				{#each shownOutline as point, i (i)}
+				{#each shownPoints as point, i (i)}
 					<circle cx={point.x} cy={point.y} r={px(6)} class="handle" />
 				{/each}
 			{/if}
 
-			<!-- Le contour en cours de tracé : les points posés, et un trait jusqu'à la souris -->
-			{#if editing && outlineDraft && outlineDraft.length > 0}
+			<!-- Un polygone en cours de tracé : les points posés, et un trait jusqu'à la souris -->
+			{#if editing && polygonDraft && polygonDraft.length > 0}
 				<polyline
-					points={toSvgPoints(hover ? [...outlineDraft, hover] : outlineDraft)}
+					points={toSvgPoints(hover ? [...polygonDraft, hover] : polygonDraft)}
 					class="outline-draft"
 				/>
-				{#each outlineDraft as point, i (i)}
+				{#each polygonDraft as point, i (i)}
 					<circle cx={point.x} cy={point.y} r={px(i === 0 ? 8 : 5)} class="handle" class:first={i === 0} />
 				{/each}
 			{/if}
+
+			<!--
+				Les longueurs. stroke autour du texte, peint dessous (paint-order),
+				fait un liseré blanc qui le rend lisible sur toutes les couleurs.
+			-->
+			{#each lengthLabels as label, i (i)}
+				<text x={label.x} y={label.y} font-size={px(11)} stroke-width={px(3)} class="length">{label.text}</text>
+			{/each}
 		</svg>
 	</div>
 </div>
@@ -829,5 +893,13 @@
 	}
 	.planting-label.beside {
 		text-anchor: start; /* à droite du point */
+	}
+	.length {
+		text-anchor: middle;
+		font-weight: 700;
+		fill: #b3361f;
+		stroke: white;
+		stroke-linejoin: round;
+		paint-order: stroke; /* le liseré blanc d'abord, le texte rouge par-dessus */
 	}
 </style>

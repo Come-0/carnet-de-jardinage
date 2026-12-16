@@ -30,11 +30,12 @@
 		center,
 		clampRect,
 		contains,
+		tidy,
 		toRelative,
 		type Point,
 		type Shape
 	} from '#lib/plan-geometry.ts';
-	import { today } from '#lib/format.ts';
+	import { today, formatNumber } from '#lib/format.ts';
 
 	let { params }: PageProps = $props();
 	const gardenId = $derived(params.id);
@@ -46,12 +47,13 @@
 	// pratique pour le menu déroulant ; 'outline' = le contour ; '' = rien de choisi
 	let selectedKey = $state('');
 	let editing = $state(false);
-	let drawAs = $state<'rect' | 'circle'>('rect');
+	let drawAs = $state<'rect' | 'circle' | 'polygon'>('rect');
 	// La forme sur laquelle la vue se centre. On en met toujours une COPIE ({ ...forme }) :
 	// un nouvel objet, pour que le plan zoome même si c'est la même forme qu'avant.
 	let focus = $state<Shape | null>(null);
-	// Le contour en cours de tracé, point par point (null : on ne trace pas de contour)
-	let outlineDraft = $state<Point[] | null>(null);
+	// Le polygone en cours de tracé, point par point : le contour du jardin ou
+	// une zone (null : on ne trace pas de polygone)
+	let polygonDraft = $state<Point[] | null>(null);
 
 	// Formulaire des dimensions
 	let widthInput = $state<number | null>(null);
@@ -96,25 +98,65 @@
 	const selectedShape = $derived(
 		selectedZone?.shape ?? selectedLocation?.shape ?? selectedPlanting?.shape ?? null
 	);
-	// En édition, un simple clic pose un petit rond : un pied pour une plantation,
-	// un pot de 40 cm pour un emplacement rond ; rien pour le reste
-	const clickRadius = $derived(
-		selectedPlanting ? 0.1 : selectedLocation && drawAs === 'circle' ? 0.2 : null
+	// Les dimensions déclarées de l'emplacement choisi, en mètres (null si absentes).
+	// Sans longueur, on suppose un carré (ou le diamètre d'un pot rond).
+	const declaredWidth = $derived(selectedLocation?.width_cm ? selectedLocation.width_cm / 100 : null);
+	const declaredLength = $derived(
+		selectedLocation?.length_cm ? selectedLocation.length_cm / 100 : declaredWidth
 	);
+
+	// En édition, ce qu'un simple clic pose, centré sur le point cliqué :
+	// un pied (rond de 20 cm) pour une plantation ; pour un emplacement, sa forme à
+	// ses dimensions déclarées, ou un pot de 40 cm ; rien pour une zone.
+	// C'est une fonction (point → forme) que le plan appellera au clic.
+	const clickShape = $derived.by(() => {
+		if (selectedPlanting) {
+			return (p: Point): Shape => ({ type: 'circle', x: p.x, y: p.y, r: 0.1 });
+		}
+		if (selectedLocation && drawAs === 'circle') {
+			const r = declaredWidth ? declaredWidth / 2 : 0.2;
+			return (p: Point): Shape => ({ type: 'circle', x: p.x, y: p.y, r });
+		}
+		if (selectedLocation && declaredWidth && declaredLength) {
+			const w = declaredWidth;
+			const h = declaredLength;
+			return (p: Point): Shape => ({ type: 'rect', x: tidy(p.x - w / 2), y: tidy(p.y - h / 2), w, h });
+		}
+		return null;
+	});
+
+	// Les dimensions déclarées, en texte : « 120 × 80 cm », « Ø 40 cm »
+	function declaredSize(location: PlanLocation): string {
+		if (!location.width_cm) return '';
+		if (drawAs === 'circle') return `Ø ${formatNumber(location.width_cm)} cm`;
+		return `${formatNumber(location.width_cm)} × ${formatNumber(location.length_cm ?? location.width_cm)} cm`;
+	}
 
 	// Choisir un élément (depuis le menu ou en touchant le plan)
 	function choose(key: string) {
 		selectedKey = key;
 		pendingMove = null;
 		// Le contour : on le trace s'il n'existe pas encore
-		outlineDraft = key === 'outline' && !plan?.outline ? [] : null;
-		// Forme proposée : celle qu'il a déjà, sinon un cercle pour un pot, un rectangle sinon
+		polygonDraft = key === 'outline' && !plan?.outline ? [] : null;
+		// Forme proposée : celle qu'il a déjà, sinon un cercle pour un pot, un
+		// polygone pour une zone, un rectangle pour le reste
 		const location = plan?.locations.find((l) => `locations:${l.id}` === key);
+		const zone = plan?.zones.find((z) => `zones:${z.id}` === key);
 		if (location) {
-			drawAs = location.shape?.type ?? (location.kind === 'pot' ? 'circle' : 'rect');
+			drawAs = location.shape?.type === 'circle' ? 'circle' : location.shape ? 'rect' : location.kind === 'pot' ? 'circle' : 'rect';
+		} else if (zone) {
+			drawAs = zone.shape?.type === 'rect' ? 'rect' : 'polygon';
+			// Une zone pas encore placée : on commence tout de suite son tracé point par point
+			if (!zone.shape) polygonDraft = [];
 		} else {
-			drawAs = 'rect'; // zones et plantations : on glisse un rectangle
+			drawAs = 'rect'; // plantations : on glisse un rectangle (ou un clic pour un pied)
 		}
+	}
+
+	// Changer la forme d'une zone : « Point par point » lance un nouveau tracé,
+	// sauf si elle est déjà un polygone (on modifie alors ses sommets)
+	function changeZoneForm() {
+		polygonDraft = drawAs === 'polygon' && selectedZone?.shape?.type !== 'polygon' ? [] : null;
 	}
 
 	// Choisir dans le menu de la barre d'édition : pour une plantation, on zoome sur son bac
@@ -137,7 +179,7 @@
 
 	function stopEditing() {
 		editing = false;
-		outlineDraft = null;
+		polygonDraft = null;
 		if (selectedKey === 'outline') selectedKey = '';
 	}
 
@@ -244,17 +286,33 @@
 		}
 	}
 
-	// --- Le contour du jardin ---
-	// Un clic pendant le tracé : un sommet de plus, ou la fermeture du contour
+	// --- Les polygones : contour du jardin et zones point par point ---
+	// Un clic pendant le tracé : un sommet de plus, ou la fermeture du polygone
 	// si l'on a recliqué sur le premier point
 	function handlePoint(point: Point) {
-		if (!outlineDraft) return;
-		const first = outlineDraft[0];
-		if (first && outlineDraft.length >= 3 && point.x === first.x && point.y === first.y) {
-			closeOutline();
+		if (!polygonDraft) return;
+		const first = polygonDraft[0];
+		if (first && polygonDraft.length >= 3 && point.x === first.x && point.y === first.y) {
+			closePolygon();
 			return;
 		}
-		outlineDraft = [...outlineDraft, point];
+		polygonDraft = [...polygonDraft, point];
+	}
+
+	// Enregistre les sommets : ceux du contour, ou la forme de la zone choisie
+	async function savePolygon(points: Point[]) {
+		if (selected?.kind === 'outline') {
+			await saveOutline(points);
+		} else if (selectedZone) {
+			await storeShape('zones', selectedZone.id, { type: 'polygon', points });
+		}
+	}
+
+	async function closePolygon() {
+		if (!polygonDraft || polygonDraft.length < 3) return;
+		const points = polygonDraft;
+		polygonDraft = null; // fini de tracer : les poignées apparaissent
+		await savePolygon(points);
 	}
 
 	async function saveOutline(points: Point[] | null) {
@@ -269,22 +327,14 @@
 		}
 	}
 
-	async function closeOutline() {
-		if (!outlineDraft || outlineDraft.length < 3) return;
-		const points = outlineDraft;
-		outlineDraft = null; // fini de tracer : les poignées apparaissent
-		await saveOutline(points);
-	}
-
 	async function backToRectangle() {
 		await saveOutline(null);
-		outlineDraft = []; // on peut en tracer un nouveau tout de suite
+		polygonDraft = []; // on peut en tracer un nouveau tout de suite
 	}
 
 	load();
 </script>
 
-<p><a href={resolve('/jardins/[id]', { id: gardenId })}>← Au jardin aujourd'hui</a></p>
 <h1>Plan du jardin</h1>
 
 {#if plan && (!plan.width || !plan.length)}
@@ -340,32 +390,46 @@
 				</select>
 			</label>
 
-			{#if selected?.kind === 'outline'}
-				{#if outlineDraft}
-					<p class="hint">
-						Clique chaque angle du jardin, dans l'ordre, en faisant le tour. Pour finir, clique sur le
-						premier point (rose) ou sur « Fermer le contour ».
-					</p>
-					<div class="buttons">
-						<button type="button" onclick={closeOutline} disabled={outlineDraft.length < 3}>
-							Fermer le contour
-						</button>
-						<button
-							type="button"
-							class="secondary"
-							onclick={() => (outlineDraft = outlineDraft!.slice(0, -1))}
-							disabled={outlineDraft.length === 0}
-						>
-							Annuler le dernier point
-						</button>
-					</div>
-				{:else}
+			{#if selectedZone}
+				<fieldset>
+					<legend>Forme</legend>
+					<label class="inline">
+						<input type="radio" value="polygon" bind:group={drawAs} onchange={changeZoneForm} /> Point par point
+					</label>
+					<label class="inline">
+						<input type="radio" value="rect" bind:group={drawAs} onchange={changeZoneForm} /> Rectangle
+					</label>
+				</fieldset>
+			{/if}
+
+			{#if polygonDraft}
+				<!-- Tracé point par point, pour le contour comme pour une zone -->
+				<p class="hint">
+					Clique chaque angle {selected?.kind === 'outline' ? 'du jardin' : 'de la zone'}, dans l'ordre, en
+					faisant le tour ; la longueur de chaque côté s'affiche en rouge. Pour finir, clique sur le
+					premier point (rose) ou sur « Fermer la forme ».
+				</p>
+				<div class="buttons">
+					<button type="button" onclick={closePolygon} disabled={polygonDraft.length < 3}>
+						Fermer la forme
+					</button>
+					<button
+						type="button"
+						class="secondary"
+						onclick={() => (polygonDraft = polygonDraft!.slice(0, -1))}
+						disabled={polygonDraft.length === 0}
+					>
+						Annuler le dernier point
+					</button>
+				</div>
+			{:else if selected?.kind === 'outline'}
+				{#if plan.outline}
 					<p class="hint">
 						Tire un rond blanc pour déplacer un angle ; tire un petit rond rouge, au milieu d'un côté,
 						pour ajouter un angle.
 					</p>
 					<div class="buttons">
-						<button type="button" class="secondary" onclick={() => (outlineDraft = [])}>
+						<button type="button" class="secondary" onclick={() => (polygonDraft = [])}>
 							Recommencer le contour
 						</button>
 						<button type="button" class="secondary" onclick={backToRectangle}>Revenir au rectangle</button>
@@ -382,12 +446,19 @@
 				<p class="hint">
 					{#if selectedPlanting}
 						Clique là où la plante est (un rond de 20 cm), ou glisse pour tracer un rang.
+					{:else if selectedZone?.shape?.type === 'polygon' && drawAs === 'polygon'}
+						Tire un rond blanc pour déplacer un angle, un petit rond rouge pour en ajouter un ; glisse
+						l'intérieur pour déplacer la zone.
 					{:else if drawAs === 'circle'}
-						Appuie au centre et glisse jusqu'au bord. Un simple clic pose un pot de 40 cm.
+						Appuie au centre et glisse jusqu'au bord.
+						{#if selectedLocation}Un simple clic pose un pot de {declaredWidth ? declaredSize(selectedLocation) : 'Ø 40 cm'}.{/if}
 					{:else}
 						Glisse d'un coin à l'autre pour tracer le rectangle.
+						{#if selectedLocation && declaredWidth}
+							Un simple clic pose « {selectedLocation.name} » à ses dimensions ({declaredSize(selectedLocation)}).
+						{/if}
 					{/if}
-					{#if selectedShape}
+					{#if selectedShape && selectedShape.type !== 'polygon'}
 						Pour le déplacer, fais glisser la forme rouge ; pour changer sa taille, tire un rond blanc.
 					{/if}
 				</p>
@@ -441,13 +512,13 @@
 			{selected}
 			{editing}
 			{drawAs}
-			{clickRadius}
+			{clickShape}
 			{focus}
-			{outlineDraft}
+			{polygonDraft}
 			onselect={(item) => choose(item ? `${item.kind}:${item.id}` : '')}
 			ondraw={handleDraw}
 			onpoint={handlePoint}
-			onoutline={saveOutline}
+			onpolygon={savePolygon}
 		/>
 	</div>
 

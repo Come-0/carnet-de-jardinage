@@ -1,4 +1,4 @@
-// Jardins : lire la liste et en créer.
+// Jardins : lire la liste, en créer, les modifier.
 import { supabase } from './supabase';
 
 // Ce que l'appli manipule pour un jardin
@@ -41,6 +41,15 @@ export async function getGarden(id: string): Promise<Garden> {
 	if (error?.code === 'PGRST116') throw new Error('Jardin introuvable.'); // aucune ligne
 	if (error) throw new Error(error.message);
 	return data;
+}
+
+// Modifie le nom et la commune d'un jardin
+export async function updateGarden(id: string, name: string, town: string): Promise<void> {
+	const { error } = await supabase
+		.from('gardens')
+		.update({ name, town: town || null })
+		.eq('id', id);
+	if (error) throw new Error(error.message);
 }
 
 // Un membre d'un jardin, tel que la fonction SQL le renvoie

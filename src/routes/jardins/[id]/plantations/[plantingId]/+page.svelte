@@ -6,10 +6,14 @@
 		getPlanting,
 		markAsPlanted,
 		saveReview,
+		updatePlantingConditions,
 		statusLabels,
 		originLabels,
-		type Planting
+		type Planting,
+		type PlantingOrigin
 	} from '#lib/data/plantings.ts';
+	import { listPlantableVarieties, type Variety } from '#lib/data/catalog.ts';
+	import { listLocations, type GardenLocation } from '#lib/data/locations.ts';
 	import {
 		listJournal,
 		addJournalEntry,
@@ -71,6 +75,16 @@
 	let plantedDate = $state(today());
 	let plantedBusy = $state(false);
 
+	// --- Modification des conditions de départ ---
+	let editingConditions = $state(false);
+	let varietyOptions = $state<Variety[]>([]); // chargées à l'ouverture du formulaire
+	let locationOptions = $state<GardenLocation[]>([]);
+	let condVarietyId = $state('');
+	let condLocationId = $state('');
+	let condDate = $state('');
+	let condOrigin = $state<PlantingOrigin | null>(null);
+	let condCount = $state<number | null>(null);
+
 	// --- Formulaire du bilan ---
 	let reviewStatus = $state<'finished' | 'dead'>('finished');
 	let reviewEndedOn = $state(today());
@@ -109,6 +123,49 @@
 		reviewRating = p.rating;
 		reviewRedo = p.redo;
 		reviewText = p.review ?? '';
+	}
+
+	// Ouvre le formulaire, prérempli avec les conditions actuelles
+	async function startEditingConditions() {
+		if (!planting) return;
+		message = '';
+		try {
+			varietyOptions = await listPlantableVarieties();
+			locationOptions = await listLocations(gardenId);
+		} catch (error) {
+			message = (error as Error).message;
+			return;
+		}
+		condVarietyId = planting.variety_id;
+		condLocationId = planting.location_id;
+		condDate = planting.planted_on;
+		condOrigin = planting.origin;
+		condCount = planting.plant_count;
+		editingConditions = true;
+	}
+
+	async function handleSaveConditions(event: SubmitEvent) {
+		event.preventDefault();
+		if (!planting) return;
+		message = '';
+		try {
+			await updatePlantingConditions(
+				plantingId,
+				{
+					variety_id: condVarietyId,
+					location_id: condLocationId,
+					planted_on: condDate,
+					origin: condOrigin,
+					plant_count: condCount || null
+				},
+				condLocationId !== planting.location_id // changement d'emplacement ?
+			);
+			planting = await getPlanting(plantingId);
+			editingConditions = false;
+			message = 'Conditions modifiées.';
+		} catch (error) {
+			message = (error as Error).message;
+		}
 	}
 
 	async function handleMarkPlanted(event: SubmitEvent) {
@@ -207,7 +264,6 @@
 	load();
 </script>
 
-<p><a href={resolve('/jardins/[id]', { id: gardenId })}>← Retour au jardin</a></p>
 
 {#if planting}
 	<h1>
@@ -219,19 +275,71 @@
 	<p>{statusLabels[planting.status]}</p>
 
 	<h2>Conditions de départ</h2>
-	<ul>
-		<li>Emplacement : {planting.location_name}</li>
-		<li>
-			{planting.status === 'planned' ? 'Prévue le' : 'Plantée le'}
-			{formatDate(planting.planted_on)}
-		</li>
-		{#if planting.origin}
-			<li>Origine : {originLabels[planting.origin]}</li>
-		{/if}
-		{#if planting.plant_count}
-			<li>Nombre de pieds : {planting.plant_count}</li>
-		{/if}
-	</ul>
+	{#if editingConditions}
+		<form onsubmit={handleSaveConditions}>
+			<label>
+				Variété
+				<select bind:value={condVarietyId}>
+					{#each varietyOptions as variety (variety.id)}
+						<option value={variety.id}>{variety.species_name} · {variety.name}</option>
+					{/each}
+				</select>
+			</label>
+			<label>
+				Emplacement
+				<select bind:value={condLocationId}>
+					{#each locationOptions as location (location.id)}
+						<option value={location.id}>{location.name}</option>
+					{/each}
+				</select>
+			</label>
+			{#if condLocationId !== planting.location_id}
+				<p class="hint">Changer d'emplacement efface la place de la plantation sur le plan.</p>
+			{/if}
+			<label>
+				{planting.status === 'planned' ? 'Prévue le' : 'Plantée le'}
+				<input type="date" bind:value={condDate} required />
+			</label>
+			<label>
+				Origine
+				<select bind:value={condOrigin}>
+					<option value={null}>Non précisée</option>
+					{#each Object.entries(originLabels) as [code, label] (code)}
+						<option value={code}>{label}</option>
+					{/each}
+				</select>
+			</label>
+			<label>
+				Nombre de pieds
+				<input type="number" min="1" bind:value={condCount} />
+			</label>
+			<div class="buttons">
+				<button type="submit">Enregistrer</button>
+				<button type="button" class="secondary" onclick={() => (editingConditions = false)}>Annuler</button>
+			</div>
+		</form>
+	{:else}
+		<ul>
+			<li>Emplacement : {planting.location_name}</li>
+			<li>
+				{planting.status === 'planned' ? 'Prévue le' : 'Plantée le'}
+				{formatDate(planting.planted_on)}
+			</li>
+			{#if planting.origin}
+				<li>Origine : {originLabels[planting.origin]}</li>
+			{/if}
+			{#if planting.plant_count}
+				<li>Nombre de pieds : {planting.plant_count}</li>
+			{/if}
+		</ul>
+		<div class="buttons">
+			{#if planting.variety_link}
+				<!-- Le lien de la variété (catalogue), ouvert dans un nouvel onglet -->
+				<a class="pill" href={planting.variety_link} target="_blank" rel="noreferrer">Conseils de culture ↗</a>
+			{/if}
+			<button type="button" class="secondary small" onclick={startEditingConditions}>Modifier</button>
+		</div>
+	{/if}
 
 	<!-- Une plantation prévue : on peut indiquer qu'elle est faite -->
 	{#if planting.status === 'planned'}
@@ -247,7 +355,12 @@
 	<!-- La place sur le plan, tant que la plantation est prévue ou en place -->
 	{#if planting.status === 'planned' || planting.status === 'active'}
 		<h2>Sur le plan</h2>
-		<PlantingPlacer
+		<!--
+			{#key …} recrée ce qu'il contient quand la valeur change : si l'emplacement
+			de la plantation change, le plan repart de zéro avec le nouvel emplacement.
+		-->
+		{#key planting.location_id}
+			<PlantingPlacer
 			{gardenId}
 			{plantingId}
 			locationId={planting.location_id}
@@ -259,6 +372,7 @@
 			allowLocationChange={false}
 			onchange={savePosition}
 		/>
+		{/key}
 	{/if}
 
 	<h2>Récoltes</h2>
@@ -436,3 +550,17 @@
 {#if message}
 	<p class="message">{message}</p>
 {/if}
+
+<style>
+	.buttons {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+	.hint {
+		color: var(--muted);
+		font-size: 0.9rem;
+		margin: 0;
+	}
+</style>

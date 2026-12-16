@@ -52,7 +52,6 @@
 	</li>
 {/snippet}
 
-<p><a href={resolve('/jardins/[id]', { id: gardenId })}>← Retour au jardin</a></p>
 
 {#if garden}
 	<h1>À clôturer : {garden.name}</h1>

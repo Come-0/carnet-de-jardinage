@@ -1,4 +1,4 @@
-// Emplacements d'un jardin : lire, créer, déplacer.
+// Emplacements d'un jardin : lire, créer, modifier, déplacer.
 import { supabase } from './supabase';
 
 // Les types d'emplacement, tels que la base les stocke
@@ -21,19 +21,23 @@ export type GardenLocation = {
 	zone_id: string | null; // zone actuelle, ou null
 	substrate: string | null; // ex. terreau
 	is_mobile: boolean; // un pot qu'on peut déplacer
+	width_cm: number | null; // dimensions facultatives (pot rond : le diamètre dans width_cm)
+	length_cm: number | null;
 };
 
-// Ce qu'on fournit pour créer un emplacement : tout, sauf l'id que la base fabrique
-export type NewLocation = {
-	name: string;
-	kind: LocationKind;
-	zone_id: string | null;
-	substrate: string | null;
-	is_mobile: boolean;
-};
+// Ce qu'on fournit pour créer ou modifier un emplacement : tout, sauf l'id.
+// `Omit<GardenLocation, 'id'>` : le type GardenLocation, moins le champ id.
+export type NewLocation = Omit<GardenLocation, 'id'>;
 
 // Les colonnes lues pour un emplacement, partagées par les fonctions ci-dessous
-const COLUMNS = 'id, name, kind, zone_id, substrate, is_mobile';
+const COLUMNS = 'id, name, kind, zone_id, substrate, is_mobile, width_cm, length_cm';
+
+// Les dimensions en texte : « 120 × 80 cm », « Ø 40 cm » (pot rond), ou ''
+export function sizeText(location: { kind: LocationKind; width_cm: number | null; length_cm: number | null }): string {
+	if (!location.width_cm) return '';
+	if (!location.length_cm) return location.kind === 'pot' ? `Ø ${location.width_cm} cm` : `${location.width_cm} cm`;
+	return `${location.width_cm} × ${location.length_cm} cm`;
+}
 
 // Les emplacements d'un jardin, triés par nom
 export async function listLocations(gardenId: string): Promise<GardenLocation[]> {
@@ -55,6 +59,36 @@ export async function createLocation(gardenId: string, fields: NewLocation): Pro
 		.single();
 	if (error) throw new Error(error.message);
 	return data;
+}
+
+// Modifie un emplacement
+export async function updateLocation(id: string, fields: NewLocation): Promise<void> {
+	const { error } = await supabase.from('locations').update(fields).eq('id', id);
+	if (error) throw new Error(error.message);
+}
+
+// Les substrats déjà utilisés dans tous mes jardins, pour les proposer dans une liste.
+// On ajoute quelques valeurs courantes, puis on enlève les doublons sans tenir compte
+// des majuscules (« Terreau » et « terreau » ne font qu'un).
+export async function listSubstrates(): Promise<string[]> {
+	const { data, error } = await supabase.from('locations').select('substrate').not('substrate', 'is', null);
+	if (error) throw new Error(error.message);
+	const used = data.map((row) => row.substrate as string);
+	return uniqueSorted([...used, 'Terre du jardin', 'Terreau', 'Terreau et compost']);
+}
+
+// Enlève les doublons (sans tenir compte des majuscules ni des espaces en trop)
+// et trie par ordre alphabétique. Partagée avec le catalogue (catégories).
+export function uniqueSorted(values: string[]): string[] {
+	// Une Map associe une clé à une valeur : ici « terreau » → « Terreau ».
+	// Une clé déjà présente n'est pas remplacée : la première écriture gagne.
+	const byKey = new Map<string, string>();
+	for (const value of values) {
+		const clean = value.trim();
+		const key = clean.toLowerCase();
+		if (clean && !byKey.has(key)) byKey.set(key, clean);
+	}
+	return [...byKey.values()].sort((a, b) => a.localeCompare(b, 'fr'));
 }
 
 // Déplace un emplacement (un pot) vers une autre zone, à une date donnée.

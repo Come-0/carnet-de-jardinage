@@ -57,8 +57,18 @@ export type Planting = {
 	review: string | null; // commentaire de bilan
 	// Les noms joints depuis d'autres tables
 	variety_name: string;
+	variety_link: string | null; // page de conseils de la variété
 	species_name: string;
 	location_name: string;
+};
+
+// Les conditions de départ qu'on peut corriger après coup
+export type PlantingConditions = {
+	location_id: string;
+	variety_id: string;
+	planted_on: string;
+	origin: PlantingOrigin | null;
+	plant_count: number | null;
 };
 
 // Ce qu'on fournit pour créer une plantation
@@ -100,7 +110,7 @@ export type PlantingWithContext = Planting & {
 // le résultat contient { variety: { name: …, species: { name: … } } }.
 const BASE_COLUMNS =
 	'id, garden_id, location_id, variety_id, status, planted_on, origin, plant_count, ' +
-	'ended_on, end_cause, rating, redo, review, variety:varieties(name, species(name))';
+	'ended_on, end_cause, rating, redo, review, variety:varieties(name, link, species(name))';
 
 // Lecture simple : on joint aussi le nom de l'emplacement
 const COLUMNS = BASE_COLUMNS + ', location:locations(name)';
@@ -133,6 +143,7 @@ function toPlanting(row: any): Planting {
 		redo: row.redo,
 		review: row.review,
 		variety_name: row.variety.name,
+		variety_link: row.variety.link,
 		species_name: row.variety.species.name,
 		location_name: row.location.name
 	};
@@ -217,5 +228,17 @@ export async function markAsPlanted(id: string, date: string): Promise<void> {
 // Enregistre (ou corrige) le bilan d'une plantation
 export async function saveReview(id: string, review: PlantingReview): Promise<void> {
 	const { error } = await supabase.from('plantings').update(review).eq('id', id);
+	if (error) throw new Error(inFrench(error));
+}
+
+// Corrige les conditions de départ d'une plantation.
+// Si l'emplacement change, l'ancienne place sur le plan n'a plus de sens : on l'efface.
+export async function updatePlantingConditions(
+	id: string,
+	fields: PlantingConditions,
+	locationChanged: boolean
+): Promise<void> {
+	const changes = locationChanged ? { ...fields, shape: null } : fields;
+	const { error } = await supabase.from('plantings').update(changes).eq('id', id);
 	if (error) throw new Error(inFrench(error));
 }

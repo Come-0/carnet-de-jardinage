@@ -1,4 +1,4 @@
-// Zones d'un jardin : lire la liste et en créer.
+// Zones d'un jardin : lire la liste, en créer, les modifier.
 import { supabase } from './supabase';
 
 // Les expositions possibles, telles que la base les stocke
@@ -49,4 +49,10 @@ export async function createZone(
     if (error) throw new Error(error.message);
 	// 3. renvoyer les données
     return data;
+}
+
+// Modifie le nom et l'exposition d'une zone
+export async function updateZone(id: string, name: string, exposure: Exposure | null): Promise<void> {
+	const { error } = await supabase.from('zones').update({ name, exposure }).eq('id', id);
+	if (error) throw new Error(error.message);
 }

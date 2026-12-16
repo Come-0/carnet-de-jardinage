@@ -91,7 +91,6 @@
 	load();
 </script>
 
-<p><a href={resolve('/jardins/[id]', { id: gardenId })}>← Retour au jardin</a></p>
 
 <h1>Nouvelle plantation</h1>
 

@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import type { PageProps } from './$types';
-	import { getVariety, type Variety } from '#lib/data/catalog.ts';
+	import { getVariety, updateVariety, type Variety } from '#lib/data/catalog.ts';
 	import {
 		listVarietyPlantings,
 		statusLabels,
@@ -24,6 +24,47 @@
 	let variety = $state<Variety | null>(null);
 	let plantings = $state<PlantingWithContext[]>([]);
 	let message = $state('');
+
+	// --- Modification de la variété ---
+	let editing = $state(false);
+	let editName = $state('');
+	let editNotes = $state('');
+	let editLink = $state('');
+
+	function startEditing() {
+		if (!variety) return;
+		editName = variety.name;
+		editNotes = variety.notes ?? '';
+		editLink = variety.link ?? '';
+		editing = true;
+	}
+
+	async function handleSave(event: SubmitEvent) {
+		event.preventDefault();
+		message = '';
+		try {
+			await updateVariety(varietyId, {
+				name: editName,
+				notes: editNotes || null,
+				link: editLink || null
+			});
+			variety = await getVariety(varietyId);
+			editing = false;
+			message = 'Variété modifiée.';
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	// Le nom du site, pour un lien lisible : « https://www.exemple.fr/tomate » → « exemple.fr ».
+	// new URL(…) découpe une adresse en morceaux ; .hostname est le nom du site.
+	function siteName(link: string): string {
+		try {
+			return new URL(link).hostname.replace(/^www\./, '');
+		} catch {
+			return link; // pas une adresse valide : on l'affiche telle quelle
+		}
+	}
 
 	// --- Le résumé, recalculé dès que `plantings` change ---
 
@@ -53,12 +94,41 @@
 	load();
 </script>
 
-<p><a href={resolve('/catalogue')}>← Mon catalogue</a></p>
+<p><a class="pill" href={resolve('/catalogue')}>← Mon catalogue</a></p>
 
 {#if variety}
 	<h1>{variety.species_name} {variety.name}</h1>
-	{#if variety.notes}
-		<p>{variety.notes}</p>
+	{#if editing}
+		<form onsubmit={handleSave}>
+			<label>
+				Nom de la variété
+				<input type="text" bind:value={editName} required />
+			</label>
+			<label>
+				Notes
+				<input type="text" bind:value={editNotes} />
+			</label>
+			<label>
+				Lien vers des conseils de culture
+				<input type="url" bind:value={editLink} placeholder="https://…" />
+			</label>
+			<div class="buttons">
+				<button type="submit">Enregistrer</button>
+				<button type="button" class="secondary" onclick={() => (editing = false)}>Annuler</button>
+			</div>
+		</form>
+	{:else}
+		{#if variety.notes}
+			<p>{variety.notes}</p>
+		{/if}
+		<div class="buttons">
+			{#if variety.link}
+				<a class="pill" href={variety.link} target="_blank" rel="noreferrer">
+					Conseils de culture · {siteName(variety.link)} ↗
+				</a>
+			{/if}
+			<button type="button" class="secondary small" onclick={startEditing}>Modifier</button>
+		</div>
 	{/if}
 
 	<h2>En résumé</h2>
@@ -129,3 +199,12 @@
 {#if message}
 	<p class="message">{message}</p>
 {/if}
+
+<style>
+	.buttons {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+</style>

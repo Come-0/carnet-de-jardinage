@@ -20,6 +20,8 @@ export type PlanLocation = {
 	kind: LocationKind;
 	zone_id: string | null;
 	is_mobile: boolean;
+	width_cm: number | null; // dimensions déclarées (08_ameliorations.sql), facultatives
+	length_cm: number | null;
 	shape: Shape | null;
 };
 
@@ -61,7 +63,7 @@ export async function loadPlan(gardenId: string): Promise<GardenPlanData> {
 		supabase.from('zones').select('id, name, exposure, shape').eq('garden_id', gardenId).order('name'),
 		supabase
 			.from('locations')
-			.select('id, name, kind, zone_id, is_mobile, shape')
+			.select('id, name, kind, zone_id, is_mobile, width_cm, length_cm, shape')
 			.eq('garden_id', gardenId)
 			.order('name'),
 		supabase

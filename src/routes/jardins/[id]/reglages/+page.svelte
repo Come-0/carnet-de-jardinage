@@ -1,9 +1,13 @@
-<!-- Réglages d'un jardin : zones, emplacements (avec déplacement des pots) et membres -->
+<!--
+	Réglages d'un jardin : le jardin lui-même, ses zones, ses emplacements (avec le
+	déplacement des pots) et ses membres. Tout se modifie avec les boutons « Modifier ».
+-->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import type { PageProps } from './$types';
 	import {
 		getGarden,
+		updateGarden,
 		listMembers,
 		addMember,
 		type Garden,
@@ -12,6 +16,7 @@
 	import {
 		listZones,
 		createZone,
+		updateZone,
 		exposureLabels,
 		type Zone,
 		type Exposure
@@ -19,12 +24,18 @@
 	import {
 		listLocations,
 		createLocation,
+		updateLocation,
+		listSubstrates,
 		moveLocation,
 		kindLabels,
+		sizeText,
 		type GardenLocation,
-		type LocationKind
+		type NewLocation
 	} from '#lib/data/locations.ts';
 	import { today } from '#lib/format.ts';
+	import { refreshGardens } from '#lib/gardens.svelte.ts';
+	import ZoneForm from '#lib/components/ZoneForm.svelte';
+	import LocationForm from '#lib/components/LocationForm.svelte';
 
 	let { params }: PageProps = $props(); // ce que SvelteKit donne à la page
 	const gardenId = $derived(params.id); // le [id] de l'adresse de la page
@@ -32,20 +43,18 @@
 	let garden = $state<Garden | null>(null); // null tant que pas chargé
 	let message = $state(''); // message commun à tous les formulaires de la page
 
-	// --- Zones ---
-	let zones = $state<Zone[]>([]);
-	let zoneName = $state('');
-	let zoneExposure = $state<Exposure | null>(null);
-	let zoneBusy = $state(false);
+	// --- Le jardin ---
+	let editingGarden = $state(false);
+	let gardenName = $state('');
+	let gardenTown = $state('');
 
-	// --- Emplacements ---
+	// --- Zones et emplacements ---
+	let zones = $state<Zone[]>([]);
 	let locations = $state<GardenLocation[]>([]);
-	let locationName = $state('');
-	let locationKind = $state<LocationKind>('ground');
-	let locationZoneId = $state<string | null>(null);
-	let locationSubstrate = $state('');
-	let locationIsMobile = $state(false);
-	let locationBusy = $state(false);
+	let substrates = $state<string[]>([]); // les substrats proposés dans la liste
+	// L'élément en cours de modification : son identifiant, ou null
+	let editingZoneId = $state<string | null>(null);
+	let editingLocationId = $state<string | null>(null);
 
 	// --- Déplacement d'un pot ---
 	// Seuls les emplacements mobiles peuvent être déplacés.
@@ -67,6 +76,7 @@
 			garden = await getGarden(gardenId);
 			zones = await listZones(gardenId);
 			locations = await listLocations(gardenId);
+			substrates = await listSubstrates();
 			members = await listMembers(gardenId);
 		} catch (error) {
 			message = (error as Error).message;
@@ -79,46 +89,78 @@
 		return zone ? zone.name : '';
 	}
 
-	async function handleCreateZone(event: SubmitEvent) {
-		event.preventDefault(); // empêche le navigateur de recharger la page
-		zoneBusy = true;
+	// --- Le jardin ---
+	function startEditingGarden() {
+		if (!garden) return;
+		gardenName = garden.name;
+		gardenTown = garden.town ?? '';
+		editingGarden = true;
+	}
+
+	async function handleSaveGarden(event: SubmitEvent) {
+		event.preventDefault();
 		message = '';
 		try {
-			await createZone(gardenId, zoneName, zoneExposure);
-			zones = await listZones(gardenId);
-			message = `${zoneName} a été ajoutée.`;
-			zoneName = '';
-			zoneExposure = null;
+			await updateGarden(gardenId, gardenName, gardenTown);
+			garden = await getGarden(gardenId);
+			refreshGardens(); // le nom change aussi dans les onglets de l'en-tête
+			editingGarden = false;
+			message = 'Jardin modifié.';
 		} catch (error) {
 			message = (error as Error).message;
-		} finally {
-			zoneBusy = false;
 		}
 	}
 
-	async function handleCreateLocation(event: SubmitEvent) {
-		event.preventDefault();
-		locationBusy = true;
+	// --- Zones ---
+	// Ces fonctions sont données aux formulaires (onsave), qui les appellent à l'envoi
+	async function handleCreateZone(name: string, exposure: Exposure | null) {
 		message = '';
 		try {
-			await createLocation(gardenId, {
-				name: locationName,
-				kind: locationKind,
-				zone_id: locationZoneId,
-				substrate: locationSubstrate || null,
-				is_mobile: locationIsMobile
-			});
-			locations = await listLocations(gardenId);
-			message = `${locationName} a été ajouté.`;
-			locationName = '';
-			locationKind = 'ground';
-			locationZoneId = null;
-			locationSubstrate = '';
-			locationIsMobile = false;
+			await createZone(gardenId, name, exposure);
+			zones = await listZones(gardenId);
+			message = `${name} a été ajoutée.`;
 		} catch (error) {
 			message = (error as Error).message;
-		} finally {
-			locationBusy = false;
+			throw error; // le formulaire garde alors ce qu'on a tapé
+		}
+	}
+
+	async function handleUpdateZone(id: string, name: string, exposure: Exposure | null) {
+		message = '';
+		try {
+			await updateZone(id, name, exposure);
+			zones = await listZones(gardenId);
+			editingZoneId = null;
+			message = `${name} a été modifiée.`;
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	// --- Emplacements ---
+	async function handleCreateLocation(fields: NewLocation) {
+		message = '';
+		try {
+			await createLocation(gardenId, fields);
+			locations = await listLocations(gardenId);
+			substrates = await listSubstrates(); // un nouveau substrat rejoint la liste
+			message = `${fields.name} a été ajouté.`;
+		} catch (error) {
+			message = (error as Error).message;
+			throw error;
+		}
+	}
+
+	async function handleUpdateLocation(id: string, fields: NewLocation) {
+		message = '';
+		try {
+			await updateLocation(id, fields);
+			locations = await listLocations(gardenId);
+			substrates = await listSubstrates();
+			editingLocationId = null;
+			message = `${fields.name} a été modifié.`;
+		} catch (error) {
+			message = (error as Error).message;
 		}
 	}
 
@@ -165,86 +207,96 @@
 	load();
 </script>
 
-<p><a href={resolve('/jardins/[id]', { id: gardenId })}>← Retour au jardin</a></p>
 
 {#if garden}
 	<h1>Réglages : {garden.name}</h1>
 
+	<h2>Le jardin</h2>
+	{#if editingGarden}
+		<form onsubmit={handleSaveGarden}>
+			<label>
+				Nom
+				<input type="text" bind:value={gardenName} required />
+			</label>
+			<label>
+				Commune
+				<input type="text" bind:value={gardenTown} />
+			</label>
+			<div class="buttons">
+				<button type="submit">Enregistrer</button>
+				<button type="button" class="secondary" onclick={() => (editingGarden = false)}>Annuler</button>
+			</div>
+		</form>
+	{:else}
+		<p class="row">
+			<span>{garden.town ? `${garden.name} · ${garden.town}` : garden.name}</span>
+			<button type="button" class="secondary small" onclick={startEditingGarden}>Modifier</button>
+		</p>
+	{/if}
+
 	<h2>Zones</h2>
-	<ul>
+	<ul class="items">
 		{#each zones as zone (zone.id)}
 			<li>
-				{zone.name}
-				{#if zone.exposure} : {exposureLabels[zone.exposure]}{/if}
+				{#if editingZoneId === zone.id}
+					<!-- La zone en cours de modification : son formulaire, prérempli -->
+					<ZoneForm
+						{zone}
+						submitLabel="Enregistrer"
+						onsave={(name, exposure) => handleUpdateZone(zone.id, name, exposure)}
+						oncancel={() => (editingZoneId = null)}
+					/>
+				{:else}
+					<span>
+						<strong>{zone.name}</strong>
+						{#if zone.exposure} · {exposureLabels[zone.exposure]}{/if}
+					</span>
+					<button type="button" class="secondary small" onclick={() => (editingZoneId = zone.id)}>
+						Modifier
+					</button>
+				{/if}
 			</li>
 		{:else}
 			<li>Aucune zone pour l'instant.</li>
 		{/each}
 	</ul>
 
-	<form onsubmit={handleCreateZone}>
-		<label>
-			Nom
-			<input type="text" bind:value={zoneName} required />
-		</label>
-		<label>
-			Exposition
-			<select bind:value={zoneExposure}>
-				<option value={null}>Non précisée</option>
-				<option value="sun">Plein soleil</option>
-				<option value="part_shade">Mi-ombre</option>
-				<option value="shade">Ombre</option>
-				<option value="indoor">Intérieur</option>
-			</select>
-		</label>
-		<button type="submit" disabled={zoneBusy}>Créer la zone</button>
-	</form>
+	<h3>Nouvelle zone</h3>
+	<ZoneForm submitLabel="Créer la zone" onsave={handleCreateZone} />
 
 	<h2>Emplacements</h2>
-	<ul>
+	<ul class="items">
 		{#each locations as location (location.id)}
 			<li>
-				{location.name} : {kindLabels[location.kind]}
-				{#if location.zone_id} ({zoneNameOf(location.zone_id)}){/if}
-				{#if location.is_mobile} · mobile{/if}
+				{#if editingLocationId === location.id}
+					<LocationForm
+						{location}
+						{zones}
+						{substrates}
+						submitLabel="Enregistrer"
+						onsave={(fields) => handleUpdateLocation(location.id, fields)}
+						oncancel={() => (editingLocationId = null)}
+					/>
+				{:else}
+					<span>
+						<strong>{location.name}</strong> · {kindLabels[location.kind]}
+						{#if location.zone_id} · {zoneNameOf(location.zone_id)}{/if}
+						{#if location.substrate} · {location.substrate}{/if}
+						{#if sizeText(location)} · {sizeText(location)}{/if}
+						{#if location.is_mobile} · mobile{/if}
+					</span>
+					<button type="button" class="secondary small" onclick={() => (editingLocationId = location.id)}>
+						Modifier
+					</button>
+				{/if}
 			</li>
 		{:else}
 			<li>Aucun emplacement pour l'instant.</li>
 		{/each}
 	</ul>
 
-	<form onsubmit={handleCreateLocation}>
-		<label>
-			Nom
-			<input type="text" bind:value={locationName} required />
-		</label>
-		<label>
-			Type
-			<select bind:value={locationKind}>
-				<option value="ground">Pleine terre</option>
-				<option value="raised_bed">Carré ou bac</option>
-				<option value="pot">Pot ou jardinière</option>
-				<option value="other">Autre</option>
-			</select>
-		</label>
-		<label>
-			Zone
-			<select bind:value={locationZoneId}>
-				<option value={null}>Aucune</option>
-				{#each zones as zone (zone.id)}
-					<option value={zone.id}>{zone.name}</option>
-				{/each}
-			</select>
-		</label>
-		<label>
-			Substrat
-			<input type="text" bind:value={locationSubstrate} />
-		</label>
-		<label>
-			<input type="checkbox" bind:checked={locationIsMobile} /> Peut être déplacé
-		</label>
-		<button type="submit" disabled={locationBusy}>Créer l'emplacement</button>
-	</form>
+	<h3>Nouvel emplacement</h3>
+	<LocationForm {zones} {substrates} submitLabel="Créer l'emplacement" onsave={handleCreateLocation} />
 
 	<!-- Ce formulaire n'apparaît que s'il existe au moins un emplacement mobile -->
 	{#if mobileLocations.length > 0}
@@ -298,3 +350,30 @@
 {#if message}
 	<p class="message">{message}</p>
 {/if}
+
+<style>
+	/* Une ligne de liste : le texte à gauche, le bouton Modifier à droite */
+	.items {
+		list-style: none;
+		padding: 0;
+	}
+	.items li,
+	.row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		padding: 0.4rem 0;
+		border-bottom: 1px solid var(--border);
+	}
+	/* Un formulaire de modification prend toute la largeur de la ligne */
+	.items li > :global(form) {
+		flex: 1;
+	}
+	.buttons {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+</style>
