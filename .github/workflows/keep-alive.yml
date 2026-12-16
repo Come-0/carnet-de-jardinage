@@ -1,0 +1,22 @@
+# Garde le projet Supabase éveillé.
+# Sur l'offre gratuite, Supabase met en pause un projet sans activité pendant une semaine.
+# Cette tâche appelle la base chaque jour, même quand personne n'utilise l'appli (l'hiver).
+name: Garder Supabase éveillé
+
+on:
+  schedule:
+    - cron: '23 6 * * *' # tous les jours à 6 h 23, heure universelle (7 h 23 en hiver à Paris)
+  workflow_dispatch: # ajoute un bouton « Run workflow » pour la lancer à la main
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Appeler la fonction keep_alive de la base
+        # --fail : la tâche échoue (croix rouge) si Supabase ne répond pas correctement
+        run: |
+          curl --fail --silent --show-error \
+            -X POST "${{ vars.PUBLIC_SUPABASE_URL }}/rest/v1/rpc/keep_alive" \
+            -H "apikey: ${{ vars.PUBLIC_SUPABASE_PUBLISHABLE_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d '{}'

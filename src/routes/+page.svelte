@@ -3,6 +3,8 @@
 	import { resolve } from '$app/paths';
 	import { session } from '#lib/session.svelte.ts';
 	import { listGardens, createGarden, type Garden } from '#lib/data/gardens.ts';
+	import { exportAllData, downloadJson } from '#lib/data/export.ts';
+	import { today } from '#lib/format.ts';
 
 	// La liste des jardins : vide au départ, remplie quand Supabase répond
 	let gardens = $state<Garden[]>([]);
@@ -39,6 +41,23 @@
 		}
 	}
 
+	// Sauvegarde : télécharge toutes mes données dans un fichier JSON
+	let exportBusy = $state(false);
+
+	async function handleExport() {
+		exportBusy = true;
+		message = '';
+		try {
+			const data = await exportAllData();
+			downloadJson(data, `carnet-de-jardinage-${today()}.json`);
+			message = 'Sauvegarde téléchargée.';
+		} catch (error) {
+			message = (error as Error).message;
+		} finally {
+			exportBusy = false;
+		}
+	}
+
 	load(); // une seule fois, à l'ouverture de la page
 </script>
 
@@ -71,7 +90,14 @@
 		<button type="submit" disabled={busy}>Créer le jardin</button>
 	</form>
 
+	<h2>Sauvegarde</h2>
+	<p>
+		Télécharge toutes tes données (jardins, plantations, journal, récoltes…) dans un fichier, à
+		garder en lieu sûr. Pense à le faire de temps en temps.
+	</p>
+	<button onclick={handleExport} disabled={exportBusy}>Télécharger mes données</button>
+
 	{#if message}
-		<p>{message}</p>
+		<p class="message">{message}</p>
 	{/if}
 </main>

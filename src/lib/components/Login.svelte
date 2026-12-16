@@ -52,6 +52,6 @@
 	</form>
 
 	{#if message}
-		<p>{message}</p>
+		<p class="message">{message}</p>
 	{/if}
 </main>

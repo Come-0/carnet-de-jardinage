@@ -1,5 +1,6 @@
 <!-- Mon catalogue : les espèces et les variétés que je cultive -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		listMySpecies,
@@ -75,11 +76,13 @@
 	load();
 </script>
 
+<p><a href={resolve('/')}>← Mes jardins</a></p>
+
 <h1>Mon catalogue</h1>
 <p>
 	Les espèces et variétés que tu cultives. Le catalogue est attaché à ton compte, pas à un jardin.
-	Pour planter, il faut au moins une variété : si tu ne distingues pas de variété, crée-en une
-	appelée « Commune ».
+	Chaque espèce reçoit automatiquement une variété « Commune » : choisis-la quand tu ne connais pas
+	la variété.
 </p>
 
 {#each speciesList as species (species.id)}
@@ -89,7 +92,11 @@
 	</h2>
 	<ul>
 		{#each species.varieties as variety (variety.id)}
-			<li>{variety.name}{#if variety.notes} : {variety.notes}{/if}</li>
+			<li>
+				<!-- Chaque variété mène à sa fiche, qui compare toutes ses plantations -->
+				<a href={resolve('/catalogue/[varietyId]', { varietyId: variety.id })}>{variety.name}</a>
+				{#if variety.notes}: {variety.notes}{/if}
+			</li>
 		{:else}
 			<li>Aucune variété pour l'instant.</li>
 		{/each}
@@ -137,5 +144,5 @@
 {/if}
 
 {#if message}
-	<p>{message}</p>
+	<p class="message">{message}</p>
 {/if}

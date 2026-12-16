@@ -1,0 +1,190 @@
+/*
+	Apparence de toute l'appli, réunie dans ce seul fichier.
+
+	Les couleurs, polices et arrondis sont des « variables CSS » (--nom),
+	définies une fois dans :root puis réutilisées partout avec var(--nom).
+	Pour changer l'allure de l'appli (le futur style « carnet »), c'est
+	surtout ce premier bloc qu'on modifiera.
+*/
+:root {
+	--paper: #faf7f0; /* fond de page, couleur papier */
+	--card: #ffffff; /* fond des formulaires */
+	--ink: #2a2a26; /* texte */
+	--muted: #6c6a63; /* texte secondaire */
+	--accent: #3f6b3a; /* vert des liens et des boutons */
+	--border: #d9d2c3; /* traits et bordures */
+	--radius: 8px; /* arrondi des coins */
+	--font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-title: Georgia, 'Times New Roman', serif; /* titres un peu « carnet » */
+}
+
+/* Les tailles incluent bordures et marges intérieures : plus simple à prévoir */
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--paper);
+	color: var(--ink);
+	font-family: var(--font-body);
+	font-size: 1rem;
+	line-height: 1.5;
+}
+
+/* Une colonne de lecture centrée, confortable sur téléphone comme sur ordinateur */
+.page {
+	max-width: 40rem;
+	margin: 0 auto;
+	padding: 0.75rem 1rem 3rem;
+}
+
+/* --- En-tête commun à toutes les pages --- */
+header {
+	display: flex;
+	flex-wrap: wrap; /* passe à la ligne sur un écran étroit */
+	align-items: center;
+	gap: 0.5rem 1rem;
+	padding-bottom: 0.5rem;
+	margin-bottom: 1rem;
+	border-bottom: 1px solid var(--border);
+	font-size: 0.9rem;
+}
+
+header nav {
+	flex: 1; /* pousse l'e-mail et le bouton vers la droite */
+	font-weight: 600;
+}
+
+header span {
+	color: var(--muted);
+}
+
+/* --- Titres et textes --- */
+h1,
+h2 {
+	font-family: var(--font-title);
+	font-weight: normal;
+	line-height: 1.2;
+}
+
+h1 {
+	font-size: 1.8rem;
+	margin: 0.5rem 0 1rem;
+}
+
+h2 {
+	font-size: 1.35rem;
+	margin: 2rem 0 0.5rem;
+	padding-bottom: 0.2rem;
+	border-bottom: 1px solid var(--border);
+}
+
+h3 {
+	font-size: 1.05rem;
+	margin: 1.25rem 0 0.25rem;
+}
+
+small {
+	color: var(--muted);
+	font-weight: normal;
+}
+
+a {
+	color: var(--accent);
+}
+
+ul {
+	padding-left: 1.25rem;
+}
+
+li {
+	margin: 0.25rem 0;
+}
+
+/* --- Formulaires --- */
+form {
+	display: grid; /* les champs les uns sous les autres */
+	gap: 0.75rem;
+	margin: 1rem 0;
+	padding: 1rem;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+/* L'étiquette au-dessus de sa case */
+label {
+	display: grid;
+	gap: 0.25rem;
+	font-weight: 600;
+	font-size: 0.95rem;
+}
+
+/* Sauf pour une case à cocher : la case à gauche du texte */
+label:has(> input[type='checkbox']) {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	font-weight: normal;
+}
+
+input,
+select,
+textarea {
+	width: 100%;
+	padding: 0.6rem;
+	/* 16 px minimum : en dessous, l'iPhone zoome tout seul quand on touche la case */
+	font: inherit;
+	font-size: 1rem;
+	color: var(--ink);
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+input[type='checkbox'] {
+	width: 1.25rem;
+	height: 1.25rem;
+}
+
+button {
+	min-height: 44px; /* taille confortable pour un doigt */
+	padding: 0.7rem 1rem;
+	font: inherit;
+	font-weight: 600;
+	color: white;
+	background: var(--accent);
+	border: none;
+	border-radius: var(--radius);
+	cursor: pointer;
+}
+
+button:disabled {
+	opacity: 0.5;
+	cursor: wait;
+}
+
+/* Le bouton « Se déconnecter » de l'en-tête, plus discret */
+header button {
+	min-height: 0;
+	padding: 0.3rem 0.6rem;
+	font-weight: normal;
+	color: var(--accent);
+	background: none;
+	border: 1px solid var(--border);
+}
+
+/*
+	Les messages (réussite ou erreur) restent visibles en bas de l'écran,
+	même quand le formulaire est loin du bas de la page.
+*/
+.message {
+	position: sticky;
+	bottom: 1rem;
+	padding: 0.75rem 1rem;
+	color: var(--paper);
+	background: var(--ink);
+	border-radius: var(--radius);
+	box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+}

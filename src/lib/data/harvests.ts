@@ -39,7 +39,11 @@ export async function addHarvest(plantingId: string, fields: NewHarvest): Promis
 // Additionne les quantités récoltées, unité par unité.
 // Ex. [2 kg, 1,5 kg, 3 pièces] → [{ unit: 'kg', total: 3.5 }, { unit: 'pièces', total: 3 }]
 // Les unités étant saisies librement, « kg » et « Kg » sont regroupées (minuscules).
-export function totalsByUnit(harvests: Harvest[]): { unit: string; total: number }[] {
+// La fonction accepte n'importe quelle liste d'objets qui ont au moins `quantity` et `unit` :
+// des Harvest complets (fiche plantation) comme des récoltes réduites (fiche variété).
+export function totalsByUnit(
+	harvests: { quantity: number | null; unit: string | null }[]
+): { unit: string; total: number }[] {
 	const totals: Record<string, number> = {}; // un dictionnaire : unité → total
 	for (const harvest of harvests) {
 		if (harvest.quantity === null) continue; // pas de quantité : on passe à la suivante

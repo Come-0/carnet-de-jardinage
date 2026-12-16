@@ -67,6 +67,18 @@ export async function listPlantableVarieties(): Promise<Variety[]> {
 	return varieties;
 }
 
+// Une variété précise, par son identifiant
+export async function getVariety(id: string): Promise<Variety> {
+	const { data, error } = await supabase
+		.from('varieties')
+		.select('id, name, notes, species_id, species(name)')
+		.eq('id', id)
+		.single();
+	if (error?.code === 'PGRST116') throw new Error('Variété introuvable.');
+	if (error) throw new Error(error.message);
+	return toVariety(data);
+}
+
 // Ajoute une espèce à mon catalogue (la base renseigne owner_id toute seule)
 export async function createSpecies(name: string, category: string): Promise<void> {
 	const { error } = await supabase.from('species').insert({ name, category: category || null });

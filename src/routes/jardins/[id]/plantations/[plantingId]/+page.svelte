@@ -1,9 +1,11 @@
-<!-- Fiche d'une plantation : conditions de départ, récoltes et journal -->
+<!-- Fiche d'une plantation : conditions de départ, récoltes, journal et bilan -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import type { PageProps } from './$types';
 	import {
 		getPlanting,
+		markAsPlanted,
+		saveReview,
 		statusLabels,
 		originLabels,
 		type Planting
@@ -44,13 +46,75 @@
 	let entryBody = $state('');
 	let entryBusy = $state(false);
 
+	// --- Formulaire « marquer comme plantée » (pour une plantation prévue) ---
+	let plantedDate = $state(today());
+	let plantedBusy = $state(false);
+
+	// --- Formulaire du bilan ---
+	let reviewStatus = $state<'finished' | 'dead'>('finished');
+	let reviewEndedOn = $state(today());
+	let reviewEndCause = $state('');
+	let reviewRating = $state<number | null>(null);
+	let reviewRedo = $state<boolean | null>(null);
+	let reviewText = $state('');
+	let reviewBusy = $state(false);
+
 	async function load() {
 		try {
 			planting = await getPlanting(plantingId);
+			fillReviewForm(planting);
 			harvests = await listHarvests(plantingId);
 			journal = await listJournal(plantingId);
 		} catch (error) {
 			message = (error as Error).message;
+		}
+	}
+
+	// Préremplit le formulaire du bilan avec ce qui est déjà enregistré,
+	// pour pouvoir le corriger. Sans bilan, on part de valeurs par défaut.
+	function fillReviewForm(p: Planting) {
+		reviewStatus = p.status === 'dead' ? 'dead' : 'finished';
+		reviewEndedOn = p.ended_on ?? today();
+		reviewEndCause = p.end_cause ?? '';
+		reviewRating = p.rating;
+		reviewRedo = p.redo;
+		reviewText = p.review ?? '';
+	}
+
+	async function handleMarkPlanted(event: SubmitEvent) {
+		event.preventDefault();
+		plantedBusy = true;
+		message = '';
+		try {
+			await markAsPlanted(plantingId, plantedDate);
+			planting = await getPlanting(plantingId);
+			message = 'La plantation est maintenant en place.';
+		} catch (error) {
+			message = (error as Error).message;
+		} finally {
+			plantedBusy = false;
+		}
+	}
+
+	async function handleSaveReview(event: SubmitEvent) {
+		event.preventDefault();
+		reviewBusy = true;
+		message = '';
+		try {
+			await saveReview(plantingId, {
+				status: reviewStatus,
+				ended_on: reviewEndedOn,
+				end_cause: reviewEndCause || null,
+				rating: reviewRating,
+				redo: reviewRedo,
+				review: reviewText || null
+			});
+			planting = await getPlanting(plantingId);
+			message = 'Bilan enregistré.';
+		} catch (error) {
+			message = (error as Error).message;
+		} finally {
+			reviewBusy = false;
 		}
 	}
 
@@ -106,7 +170,12 @@
 <p><a href={resolve('/jardins/[id]', { id: gardenId })}>← Retour au jardin</a></p>
 
 {#if planting}
-	<h1>{planting.species_name} {planting.variety_name}</h1>
+	<h1>
+		<!-- Le nom mène à la fiche variété, qui compare toutes ses plantations -->
+		<a href={resolve('/catalogue/[varietyId]', { varietyId: planting.variety_id })}>
+			{planting.species_name} {planting.variety_name}
+		</a>
+	</h1>
 	<p>{statusLabels[planting.status]}</p>
 
 	<h2>Conditions de départ</h2>
@@ -123,6 +192,17 @@
 			<li>Nombre de pieds : {planting.plant_count}</li>
 		{/if}
 	</ul>
+
+	<!-- Une plantation prévue : on peut indiquer qu'elle est faite -->
+	{#if planting.status === 'planned'}
+		<form onsubmit={handleMarkPlanted}>
+			<label>
+				Plantée le
+				<input type="date" bind:value={plantedDate} required />
+			</label>
+			<button type="submit" disabled={plantedBusy}>C'est planté !</button>
+		</form>
+	{/if}
 
 	<h2>Récoltes</h2>
 	{#if totals.length > 0}
@@ -216,8 +296,75 @@
 			<li>Le journal est vide.</li>
 		{/each}
 	</ul>
+
+	<!-- Le bilan, comme la conclusion d'une manip. Pas de bilan pour une plantation prévue. -->
+	{#if planting.status !== 'planned'}
+		<h2>Bilan</h2>
+
+		{#if planting.status === 'finished' || planting.status === 'dead'}
+			<ul>
+				{#if planting.ended_on}<li>Fin le {formatDate(planting.ended_on)}</li>{/if}
+				{#if planting.end_cause}<li>Cause : {planting.end_cause}</li>{/if}
+				{#if planting.rating}<li>Note : {planting.rating}/5</li>{/if}
+				{#if planting.redo !== null}<li>À refaire : {planting.redo ? 'oui' : 'non'}</li>{/if}
+				{#if planting.review}<li>{planting.review}</li>{/if}
+			</ul>
+			<h3>Modifier le bilan</h3>
+		{:else}
+			<p>
+				Quand la plantation est terminée (arrachée en fin de saison) ou morte, note ici
+				comment elle s'est passée.
+			</p>
+		{/if}
+
+		<form onsubmit={handleSaveReview}>
+			<label>
+				Issue
+				<select bind:value={reviewStatus}>
+					<option value="finished">Terminée normalement</option>
+					<option value="dead">Morte</option>
+				</select>
+			</label>
+			<label>
+				Fin le
+				<input type="date" bind:value={reviewEndedOn} required />
+			</label>
+			<label>
+				Cause probable
+				<input
+					type="text"
+					bind:value={reviewEndCause}
+					placeholder="fin de saison, gel, mildiou, limaces…"
+				/>
+			</label>
+			<label>
+				Note
+				<select bind:value={reviewRating}>
+					<option value={null}>Non notée</option>
+					<option value={1}>1 – échec</option>
+					<option value={2}>2</option>
+					<option value={3}>3 – correct</option>
+					<option value={4}>4</option>
+					<option value={5}>5 – excellent</option>
+				</select>
+			</label>
+			<label>
+				À refaire ?
+				<select bind:value={reviewRedo}>
+					<option value={null}>Je ne sais pas encore</option>
+					<option value={true}>Oui</option>
+					<option value={false}>Non</option>
+				</select>
+			</label>
+			<label>
+				Commentaire
+				<textarea bind:value={reviewText} rows="3"></textarea>
+			</label>
+			<button type="submit" disabled={reviewBusy}>Enregistrer le bilan</button>
+		</form>
+	{/if}
 {/if}
 
 {#if message}
-	<p>{message}</p>
+	<p class="message">{message}</p>
 {/if}

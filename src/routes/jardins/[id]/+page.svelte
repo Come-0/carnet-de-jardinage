@@ -91,6 +91,8 @@
 	<p>
 		<a href={resolve('/jardins/[id]/plantations/nouvelle', { id: gardenId })}>+ Nouvelle plantation</a>
 		·
+		<a href={resolve('/jardins/[id]/a-cloturer', { id: gardenId })}>À clôturer</a>
+		·
 		<a href={resolve('/jardins/[id]/reglages', { id: gardenId })}>Réglages du jardin</a>
 	</p>
 
@@ -116,5 +118,5 @@
 {/if}
 
 {#if message}
-	<p>{message}</p>
+	<p class="message">{message}</p>
 {/if}

@@ -1,0 +1,21 @@
+{
+	"name": "Carnet de Jardinage",
+	"short_name": "Carnet",
+	"description": "Ce qui pousse où, depuis quand, et ce qui a marché.",
+	"lang": "fr",
+	"start_url": "./",
+	"scope": "./",
+	"display": "standalone",
+	"background_color": "#faf7f0",
+	"theme_color": "#3f6b3a",
+	"icons": [
+		{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+		{ "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+		{
+			"src": "icons/icon-maskable-512.png",
+			"sizes": "512x512",
+			"type": "image/png",
+			"purpose": "maskable"
+		}
+	]
+}
