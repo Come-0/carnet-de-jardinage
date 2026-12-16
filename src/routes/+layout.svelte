@@ -1,5 +1,6 @@
 <script lang="ts">
 	import favicon from '#lib/assets/favicon.svg';
+	import { resolve } from '$app/paths';
 	import type { LayoutProps } from './$types';
 	import { session, watchSession } from '#lib/session.svelte.ts';
 	import { signOut } from '#lib/data/auth.ts';
@@ -18,6 +19,12 @@
 	<p>Chargement…</p>
 {:else if session.user}
 	<header>
+		<!-- Les liens présents sur toutes les pages -->
+		<nav>
+			<a href={resolve('/')}>Mes jardins</a>
+			·
+			<a href={resolve('/catalogue')}>Mon catalogue</a>
+		</nav>
 		<span>{session.user.email}</span>
 		<button onclick={signOut}>Se déconnecter</button>
 	</header>

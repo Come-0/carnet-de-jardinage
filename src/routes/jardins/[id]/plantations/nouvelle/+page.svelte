@@ -1,0 +1,155 @@
+<!-- Nouvelle plantation : le formulaire « ajout rapide » -->
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { resolve } from '$app/paths';
+	import type { PageProps } from './$types';
+	import { listLocations, type GardenLocation } from '#lib/data/locations.ts';
+	import { listPlantableVarieties, type Variety } from '#lib/data/catalog.ts';
+	import {
+		createPlanting,
+		originLabels,
+		type PlantingStatus,
+		type PlantingOrigin
+	} from '#lib/data/plantings.ts';
+	import { today } from '#lib/format.ts';
+
+	let { params }: PageProps = $props();
+	const gardenId = $derived(params.id);
+
+	let locations = $state<GardenLocation[]>([]);
+	let varieties = $state<Variety[]>([]);
+	let loaded = $state(false); // passe à true quand les listes sont chargées
+	let message = $state('');
+	let busy = $state(false);
+
+	// --- Les champs du formulaire ---
+	// L'emplacement peut être prérempli par l'adresse de la page :
+	// le lien « + Planter ici » ouvre …/nouvelle?emplacement=<id de l'emplacement>.
+	// page.url.searchParams lit ce qui suit le « ? » dans l'adresse.
+	let locationId = $state<string | null>(page.url.searchParams.get('emplacement'));
+	let varietyId = $state<string | null>(null);
+	let status = $state<PlantingStatus>('active'); // « en place » par défaut
+	let plantedOn = $state(today()); // aujourd'hui par défaut
+	let origin = $state<PlantingOrigin | null>(null);
+	let plantCount = $state<number | null>(null);
+
+	async function load() {
+		try {
+			locations = await listLocations(gardenId);
+			varieties = await listPlantableVarieties();
+		} catch (error) {
+			message = (error as Error).message;
+		} finally {
+			loaded = true;
+		}
+	}
+
+	async function handleCreate(event: SubmitEvent) {
+		event.preventDefault();
+		if (!varietyId || !locationId) {
+			message = 'Choisis une variété et un emplacement.';
+			return;
+		}
+		busy = true;
+		message = '';
+		try {
+			const plantingId = await createPlanting(gardenId, {
+				location_id: locationId,
+				variety_id: varietyId,
+				status,
+				planted_on: plantedOn,
+				origin,
+				// Une case nombre vidée peut donner `undefined` : `?? null` le remplace par null
+				plant_count: plantCount ?? null
+			});
+			// goto change de page depuis le code, comme un clic sur un lien :
+			// on ouvre directement la fiche de la plantation qu'on vient de créer.
+			await goto(resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId }));
+		} catch (error) {
+			message = (error as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+
+	load();
+</script>
+
+<p><a href={resolve('/jardins/[id]', { id: gardenId })}>← Retour au jardin</a></p>
+
+<h1>Nouvelle plantation</h1>
+
+{#if loaded && varieties.length === 0}
+	<p>
+		Ton catalogue ne contient encore aucune variété. Ajoutes-en une dans
+		<a href={resolve('/catalogue')}>ton catalogue</a>, puis reviens ici.
+	</p>
+{:else if loaded && locations.length === 0}
+	<p>
+		Ce jardin n'a encore aucun emplacement. Crée-en un dans les
+		<a href={resolve('/jardins/[id]/reglages', { id: gardenId })}>réglages du jardin</a>.
+	</p>
+{:else if loaded}
+	<form onsubmit={handleCreate}>
+		<label>
+			Variété
+			<select bind:value={varietyId}>
+				<option value={null}>Choisir…</option>
+				{#each varieties as variety (variety.id)}
+					<option value={variety.id}>{variety.species_name} · {variety.name}</option>
+				{/each}
+			</select>
+		</label>
+
+		<label>
+			Emplacement
+			<select bind:value={locationId}>
+				<option value={null}>Choisir…</option>
+				{#each locations as location (location.id)}
+					<option value={location.id}>{location.name}</option>
+				{/each}
+			</select>
+		</label>
+
+		<label>
+			Statut
+			<select bind:value={status}>
+				<option value="active">En place (déjà planté)</option>
+				<option value="planned">Prévue (à planter)</option>
+			</select>
+		</label>
+
+		<label>
+			<!-- Le texte de l'étiquette change selon le statut choisi -->
+			{status === 'planned' ? 'Date prévue' : 'Date de plantation'}
+			<input type="date" bind:value={plantedOn} required />
+		</label>
+
+		<label>
+			Origine du plant
+			<select bind:value={origin}>
+				<option value={null}>Non précisée</option>
+				<!--
+					Object.entries(originLabels) transforme le dictionnaire en liste de paires
+					[code, texte] : [['home_sown', 'Semis en godet'], ['direct_sown', …], …].
+					`as [code, label]` range chaque paire dans deux variables.
+				-->
+				{#each Object.entries(originLabels) as [code, label] (code)}
+					<option value={code}>{label}</option>
+				{/each}
+			</select>
+		</label>
+
+		<label>
+			Nombre de pieds
+			<input type="number" min="1" bind:value={plantCount} />
+		</label>
+
+		<button type="submit" disabled={busy}>Enregistrer la plantation</button>
+	</form>
+{/if}
+
+{#if message}
+	<p>{message}</p>
+{/if}

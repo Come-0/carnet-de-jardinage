@@ -1,4 +1,4 @@
-// Emplacements d'un jardin : lire la liste et en créer.
+// Emplacements d'un jardin : lire, créer, déplacer.
 import { supabase } from './supabase';
 
 // Les types d'emplacement, tels que la base les stocke
@@ -32,30 +32,39 @@ export type NewLocation = {
 	is_mobile: boolean;
 };
 
+// Les colonnes lues pour un emplacement, partagées par les fonctions ci-dessous
 const COLUMNS = 'id, name, kind, zone_id, substrate, is_mobile';
 
+// Les emplacements d'un jardin, triés par nom
 export async function listLocations(gardenId: string): Promise<GardenLocation[]> {
-	// table 'locations', colonnes id, name, kind, zone_id, substrate, is_mobile,
-	// seulement pour ce jardin, triées par nom
-    const{data, error} = await supabase
-        .from('locations')
-        .select(COLUMNS)
-        .eq('garden_id', gardenId)
-        .order('name')
-    if (error) throw new Error(error.message);
-    return data;
+	const { data, error } = await supabase
+		.from('locations')
+		.select(COLUMNS)
+		.eq('garden_id', gardenId)
+		.order('name');
+	if (error) throw new Error(error.message);
+	return data;
 }
 
-export async function createLocation(
-    gardenId: string, 
-    fields: NewLocation
-): Promise<GardenLocation> {
-	// insérer la ligne, récupérer les mêmes colonnes que ci-dessus, une seule ligne
-    const { data, error } = await supabase
-        .from('locations')
-        .insert({ garden_id: gardenId, ...fields })
-        .select(COLUMNS)
-        .single();
-    if (error) throw new Error(error.message);
-    return data;
+// Crée un emplacement dans un jardin et le renvoie
+export async function createLocation(gardenId: string, fields: NewLocation): Promise<GardenLocation> {
+	const { data, error } = await supabase
+		.from('locations')
+		.insert({ garden_id: gardenId, ...fields })
+		.select(COLUMNS)
+		.single();
+	if (error) throw new Error(error.message);
+	return data;
+}
+
+// Déplace un emplacement (un pot) vers une autre zone, à une date donnée.
+// La fonction SQL move_location enregistre le déplacement dans l'historique
+// ET met à jour la zone actuelle, en une seule opération (voir 04_moves.sql).
+export async function moveLocation(locationId: string, zoneId: string, date: string): Promise<void> {
+	const { error } = await supabase.rpc('move_location', {
+		target_location: locationId,
+		new_zone: zoneId,
+		move_date: date
+	});
+	if (error) throw new Error(error.message);
 }
