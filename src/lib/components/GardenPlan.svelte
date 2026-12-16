@@ -1,0 +1,833 @@
+<!--
+	Le dessin du plan, en SVG.
+
+	SVG est un format de dessin que le navigateur sait afficher : on y décrit des
+	formes (<rect>, <circle>, <polygon>, <line>, <text>) avec leurs coordonnées,
+	comme on écrirait du HTML. Svelte peut donc le produire avec {#each} et {#if}.
+
+	Le « viewBox » choisit la partie du dessin affichée, en coordonnées du dessin :
+	ici, 1 unité = 1 mètre. Zoomer, c'est simplement montrer un viewBox plus petit.
+
+	Ce composant ne parle pas à la base : il dessine ce qu'on lui donne et prévient
+	la page de ce qui se passe (une forme touchée, tracée, un point du contour…).
+
+	Les gestes :
+	- consultation : toucher une forme la sélectionne ; si l'on a zoomé, glisser
+	  déplace la vue ;
+	- édition : glisser trace une forme pour l'élément choisi ; dans sa forme, on la
+	  déplace ; sur une poignée blanche, on la redimensionne ;
+	- contour du jardin : chaque clic pose un sommet ; ensuite, les poignées
+	  déplacent les sommets et les petits ronds au milieu des côtés en ajoutent.
+-->
+<script lang="ts">
+	import {
+		snap,
+		clamp,
+		rectFromPoints,
+		circleFromPoints,
+		translate,
+		contains,
+		center,
+		bounds,
+		distance,
+		handlesOf,
+		toSvgPoints,
+		midpoints,
+		fitFont,
+		toAbsolute,
+		SNAP,
+		type Shape,
+		type Point
+	} from '#lib/plan-geometry.ts';
+	import {
+		sameItem,
+		isIndoor,
+		plantingShapeOnPlan,
+		type PlanZone,
+		type PlanLocation,
+		type PlanPlanting,
+		type PlanItem
+	} from '#lib/data/plan.ts';
+	import type { PlantingStatus } from '#lib/data/plantings.ts';
+
+	type Props = {
+		width: number; // largeur du cadre en mètres
+		length: number; // longueur en mètres
+		outline?: Point[] | null; // contour du jardin (null = tout le cadre)
+		zones: PlanZone[];
+		locations: PlanLocation[];
+		plantings: PlanPlanting[];
+		selected?: PlanItem | null; // l'élément mis en évidence, et à tracer en édition
+		editing?: boolean; // mode édition
+		drawAs?: 'rect' | 'circle'; // forme tracée en glissant
+		clickRadius?: number | null; // en édition, un simple clic pose un cercle de ce rayon (null : rien)
+		focus?: Shape | null; // la vue se centre sur cette forme (null : tout le jardin)
+		outlineDraft?: Point[] | null; // contour en cours de tracé, point par point
+		onselect?: (item: PlanItem | null) => void; // une forme touchée (consultation)
+		ondraw?: (shape: Shape) => void; // une forme tracée, déplacée ou redimensionnée
+		onpoint?: (point: Point) => void; // un clic pendant le tracé du contour
+		onoutline?: (points: Point[]) => void; // le contour modifié avec les poignées
+	};
+	// `= valeur` : la valeur par défaut quand la page ne fournit pas ce paramètre
+	let {
+		width,
+		length,
+		outline = null,
+		zones,
+		locations,
+		plantings,
+		selected = null,
+		editing = false,
+		drawAs = 'rect',
+		clickRadius = null,
+		focus = null,
+		outlineDraft = null,
+		onselect,
+		ondraw,
+		onpoint,
+		onoutline
+	}: Props = $props();
+
+	// Un identifiant unique pour ce plan (sert au découpage de la grille, plus bas)
+	const uid = $props.id();
+
+	// ================================================================
+	// La vue : quelle partie du jardin est affichée (le viewBox)
+	// ================================================================
+	type View = { x: number; y: number; w: number; h: number };
+
+	const margin = $derived(Math.max(width, length) * 0.03); // petite marge autour du cadre
+	// Tout le jardin
+	const fullView = $derived<View>({
+		x: -margin,
+		y: -margin,
+		w: width + 2 * margin,
+		h: length + 2 * margin
+	});
+
+	// La vue autour d'une forme, avec de l'air autour ; tout le jardin si pas de forme
+	function viewAround(shape: Shape | null): View {
+		if (!shape) return fullView;
+		const box = bounds(shape);
+		const pad = Math.max(box.w, box.h) * 0.4 + 0.3;
+		return { x: box.x - pad, y: box.y - pad, w: box.w + 2 * pad, h: box.h + 2 * pad };
+	}
+
+	// La vue actuelle. C'est un $derived qu'on a le droit de modifier : il vaut
+	// viewAround(focus), on le change en zoomant ou en glissant, et il revient à
+	// viewAround(focus) dès que la page donne un autre `focus`.
+	let view = $derived(viewAround(focus));
+	const zoomed = $derived(view.w < fullView.w * 0.99);
+
+	// Taille du dessin à l'écran, en pixels (bind:clientWidth plus bas la tient à jour)
+	let boxWidth = $state(0);
+	let boxHeight = $state(0);
+	// Combien de pixels d'écran pour un mètre, avec le zoom actuel
+	const scale = $derived(boxWidth > 0 ? Math.min(boxWidth / view.w, boxHeight / view.h) : 40);
+	// n pixels d'écran, exprimés en mètres : pour que textes et poignées gardent
+	// la même taille à l'écran quel que soit le zoom
+	function px(n: number): number {
+		return n / scale;
+	}
+
+	// Zoomer (facteur > 1) ou dézoomer (< 1) en gardant le point `around` immobile
+	function zoomBy(factor: number, around?: Point) {
+		const target = around ?? { x: view.x + view.w / 2, y: view.y + view.h / 2 };
+		const w = view.w / factor;
+		if (w >= fullView.w) {
+			view = fullView; // plus loin que tout le jardin : on montre tout le jardin
+			return;
+		}
+		if (w < 0.6) return; // assez près : 60 cm de large au minimum
+		view = {
+			x: target.x - (target.x - view.x) / factor,
+			y: target.y - (target.y - view.y) / factor,
+			w,
+			h: view.h / factor
+		};
+	}
+
+	// Les boutons + et − zooment sur l'élément en cours d'édition s'il est placé
+	function zoomButton(factor: number) {
+		zoomBy(factor, editing && currentShape ? center(currentShape) : undefined);
+	}
+
+	// ================================================================
+	// Ce qui est visible
+	// ================================================================
+	const placedZones = $derived(zones.filter((zone) => zone.shape && zone.exposure !== 'indoor'));
+	const placedLocations = $derived(
+		locations.filter((location) => location.shape && !isIndoor(location, zones))
+	);
+
+	// Les plantations à dessiner. Celles qui n'ont pas de forme propre occupent tout
+	// leur emplacement : on les regroupe en UNE forme par emplacement, avec un nom
+	// par ligne, sinon leurs noms se superposeraient au milieu du bac.
+	type PlantingDrawing = {
+		key: string; // identifiant unique pour {#each}
+		locationId: string;
+		ids: string[]; // les plantations représentées
+		shape: Shape; // position absolue sur le plan
+		status: PlantingStatus;
+		labels: string[];
+		item: PlanItem; // ce qu'un toucher sélectionne
+	};
+	const plantingDrawings = $derived.by(() => {
+		const result: PlantingDrawing[] = [];
+		for (const location of placedLocations) {
+			const here = plantings.filter((planting) => planting.location_id === location.id);
+			const whole = here.filter((planting) => !planting.shape);
+			if (whole.length > 0) {
+				result.push({
+					key: `tout-${location.id}`,
+					locationId: location.id,
+					ids: whole.map((planting) => planting.id),
+					shape: location.shape!,
+					// .some : « au moins une » ; en vert plein si l'une est en place
+					status: whole.some((planting) => planting.status === 'active') ? 'active' : 'planned',
+					labels: whole.map((planting) => planting.label),
+					// Une seule plantation : on la sélectionne ; plusieurs : l'emplacement, qui les liste
+					item:
+						whole.length === 1
+							? { kind: 'plantings', id: whole[0].id }
+							: { kind: 'locations', id: location.id }
+				});
+			}
+			for (const planting of here.filter((planting) => planting.shape)) {
+				result.push({
+					key: planting.id,
+					locationId: location.id,
+					ids: [planting.id],
+					shape: toAbsolute(planting.shape!, location.shape!),
+					status: planting.status,
+					labels: [planting.label],
+					item: { kind: 'plantings', id: planting.id }
+				});
+			}
+		}
+		return result;
+	});
+
+	// La forme actuelle de l'élément choisi, en position absolue (ou null)
+	const selectedShape = $derived.by((): Shape | null => {
+		if (!selected) return null;
+		if (selected.kind === 'zones') return zones.find((zone) => zone.id === selected.id)?.shape ?? null;
+		if (selected.kind === 'locations') {
+			return locations.find((location) => location.id === selected.id)?.shape ?? null;
+		}
+		const planting = plantings.find((planting) => planting.id === selected.id);
+		// Sans forme propre, une plantation n'a rien à déplacer : on la trace
+		return planting?.shape ? plantingShapeOnPlan(planting, locations) : null;
+	});
+
+	// ================================================================
+	// Les gestes
+	// ================================================================
+	let svg = $state<SVGSVGElement>(); // l'élément <svg> lui-même (voir bind:this plus bas)
+
+	// Un geste en cours. Comme pour Shape, le champ `mode` dit de quel geste il s'agit
+	// et quels autres champs il possède.
+	type Drag =
+		| { mode: 'draw'; start: Point } // tracer une nouvelle forme
+		| { mode: 'move'; start: Point; original: Shape } // déplacer la forme
+		| { mode: 'resize'; anchor: Point | null; original: Shape } // tirer une poignée
+		| { mode: 'vertex'; index: number; points: Point[] } // déplacer un sommet du contour
+		| { mode: 'pan'; startX: number; startY: number; view0: View; target: EventTarget | null; moved: boolean };
+	let drag = $state<Drag | null>(null);
+	let draft = $state<Shape | null>(null); // la forme pendant le geste, en pointillés
+	let outlineEdit = $state<Point[] | null>(null); // le contour pendant qu'on tire un sommet
+	let hover = $state<Point | null>(null); // la souris, pendant le tracé du contour
+
+	// La forme à montrer pour l'élément choisi : le brouillon pendant un geste
+	const currentShape = $derived(draft ?? selectedShape);
+	// Le contour à montrer : celui qu'on modifie, sinon celui de la base
+	const shownOutline = $derived(outlineEdit ?? outline);
+
+	// Les poignées sont saisissables jusqu'à 14 pixels autour (assez pour un doigt)
+	const hitRadius = $derived(px(14));
+	// Pas de poignées sur une forme minuscule à l'écran (un pied, vu de loin) :
+	// elles la cacheraient, et on la saisirait par erreur au lieu de la déplacer
+	function hasHandles(shape: Shape): boolean {
+		const box = bounds(shape);
+		return Math.max(box.w, box.h) * scale >= 24;
+	}
+
+	// Convertit la position du pointeur (en pixels à l'écran) en mètres sur le plan.
+	// getScreenCTM() donne la transformation « mètres → pixels » appliquée au dessin ;
+	// .inverse() fait le chemin inverse.
+	function rawPoint(event: PointerEvent | WheelEvent): Point {
+		const matrix = svg!.getScreenCTM()!.inverse();
+		const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix);
+		return { x: p.x, y: p.y };
+	}
+	// La même chose, aimantée à 10 cm et gardée dans le cadre
+	function pointerToPlan(event: PointerEvent): Point {
+		const p = rawPoint(event);
+		return { x: snap(clamp(p.x, 0, width)), y: snap(clamp(p.y, 0, length)) };
+	}
+
+	// « Capturer » le pointeur : on continue à recevoir ses mouvements même s'il
+	// sort du dessin pendant le geste
+	function capture(event: PointerEvent) {
+		svg!.setPointerCapture(event.pointerId);
+	}
+
+	function handlePointerDown(event: PointerEvent) {
+		if (!editing) {
+			// Consultation : un toucher, ou un glissement pour déplacer la vue
+			drag = {
+				mode: 'pan',
+				startX: event.clientX,
+				startY: event.clientY,
+				view0: view,
+				target: event.target,
+				moved: false
+			};
+			if (zoomed) capture(event);
+			return;
+		}
+		event.preventDefault();
+		const raw = rawPoint(event); // pour viser les poignées, sans aimantation
+		const p = pointerToPlan(event);
+
+		if (selected?.kind === 'outline') {
+			if (outlineDraft) {
+				// Tracé du contour : chaque clic pose un sommet ; cliquer sur le premier ferme
+				const first = outlineDraft[0];
+				const closing = first && outlineDraft.length >= 3 && distance(first, raw) < hitRadius;
+				onpoint?.(closing ? first : p);
+				return;
+			}
+			if (outline) {
+				const vertex = outline.findIndex((point) => distance(point, raw) < hitRadius);
+				if (vertex >= 0) {
+					drag = { mode: 'vertex', index: vertex, points: outline };
+					capture(event);
+					return;
+				}
+				// Un milieu de côté : on insère un nouveau sommet juste après le point i
+				const middle = midpoints(outline).findIndex((point) => distance(point, raw) < hitRadius);
+				if (middle >= 0) {
+					const points = [...outline.slice(0, middle + 1), p, ...outline.slice(middle + 1)];
+					drag = { mode: 'vertex', index: middle + 1, points };
+					outlineEdit = points;
+					capture(event);
+				}
+			}
+			return;
+		}
+
+		if (!selected) return;
+		const current = selectedShape;
+		if (current) {
+			const handle = hasHandles(current)
+				? handlesOf(current).find((h) => distance(h.point, raw) < hitRadius)
+				: undefined;
+			if (handle) {
+				drag = { mode: 'resize', anchor: handle.anchor, original: current };
+				capture(event);
+				return;
+			}
+			if (contains(current, raw)) {
+				drag = { mode: 'move', start: p, original: current };
+				capture(event);
+				return;
+			}
+		}
+		drag = { mode: 'draw', start: p };
+		draft = null;
+		capture(event);
+	}
+
+	function handlePointerMove(event: PointerEvent) {
+		if (editing && outlineDraft) hover = pointerToPlan(event);
+		if (!drag) return;
+		if (drag.mode === 'pan') {
+			const dx = event.clientX - drag.startX;
+			const dy = event.clientY - drag.startY;
+			if (!drag.moved && Math.hypot(dx, dy) < 8) return; // pas encore un glissement
+			drag.moved = true;
+			if (!zoomed) return; // sans zoom, le doigt fait défiler la page
+			// La vue suit le doigt : on recule de la distance parcourue, convertie en mètres
+			view = { ...drag.view0, x: drag.view0.x - dx / scale, y: drag.view0.y - dy / scale };
+			return;
+		}
+		const p = pointerToPlan(event);
+		if (drag.mode === 'vertex') {
+			const index = drag.index;
+			outlineEdit = drag.points.map((point, i) => (i === index ? p : point));
+		} else if (drag.mode === 'move') {
+			draft = translate(drag.original, p.x - drag.start.x, p.y - drag.start.y);
+		} else if (drag.mode === 'resize') {
+			if (drag.anchor) {
+				draft = rectFromPoints(drag.anchor, p); // le coin opposé reste fixe
+			} else if (drag.original.type === 'circle') {
+				draft = circleFromPoints(drag.original, p); // le centre reste fixe
+			}
+		} else if (drawAs === 'circle') {
+			draft = circleFromPoints(drag.start, p); // centre = point de départ
+		} else {
+			draft = rectFromPoints(drag.start, p); // deux coins opposés
+		}
+	}
+
+	function handlePointerUp() {
+		if (!drag) return;
+		const finished = drag; // le geste qui se termine
+		drag = null;
+
+		if (finished.mode === 'pan') {
+			if (!finished.moved) handleTap(finished.target);
+			return;
+		}
+		if (finished.mode === 'vertex') {
+			const points = outlineEdit;
+			outlineEdit = null;
+			// JSON.stringify transforme en texte : un moyen simple de comparer deux listes
+			if (points && JSON.stringify(points) !== JSON.stringify(outline)) onoutline?.(points);
+			return;
+		}
+
+		let result = draft;
+		draft = null;
+		// Un simple clic, sans glisser : un petit cercle si la page l'a demandé
+		if (finished.mode === 'draw' && !result && clickRadius) {
+			result = { type: 'circle', x: finished.start.x, y: finished.start.y, r: clickRadius };
+		}
+		// Un rectangle trop fin (moins de 10 cm) ne compte pas
+		if (result?.type === 'rect' && (result.w < SNAP || result.h < SNAP)) result = null;
+		// Une forme qui n'a pas bougé non plus
+		if (result && finished.mode !== 'draw' && JSON.stringify(result) === JSON.stringify(finished.original)) {
+			result = null;
+		}
+		if (result) ondraw?.(result);
+	}
+
+	function handlePointerCancel() {
+		drag = null;
+		draft = null;
+		outlineEdit = null;
+	}
+
+	// Un toucher en consultation : chaque forme porte data-kind et data-id ; closest()
+	// remonte depuis l'élément touché jusqu'au premier qui a ces attributs.
+	// Toucher le fond désélectionne.
+	function handleTap(target: EventTarget | null) {
+		const element = (target as Element | null)?.closest('[data-id]');
+		if (!element) return onselect?.(null);
+		const kind = element.getAttribute('data-kind') as PlanItem['kind'];
+		onselect?.({ kind, id: element.getAttribute('data-id')! });
+	}
+
+	// Ctrl + molette (ou pincer sur le pavé tactile) : zoom autour de la souris
+	function handleWheel(event: WheelEvent) {
+		if (!event.ctrlKey) return; // la molette seule fait défiler la page, comme d'habitude
+		event.preventDefault();
+		zoomBy(event.deltaY < 0 ? 1.25 : 1 / 1.25, rawPoint(event));
+	}
+
+	// L'élément choisi est caché pendant qu'on le déplace ou le redimensionne
+	function hidden(item: PlanItem): boolean {
+		return (drag?.mode === 'move' || drag?.mode === 'resize') && sameItem(item, selected);
+	}
+
+	// ================================================================
+	// Les noms
+	// ================================================================
+	// Les noms des plantations d'une forme, une ligne chacun, centrés.
+	// Renvoie null s'ils ne tiennent pas lisiblement : il faudra zoomer pour les lire.
+	function plantingLabels(drawing: PlantingDrawing): { size: number; lines: { text: string; y: number }[] } | null {
+		const box = bounds(drawing.shape);
+		const middle = center(drawing.shape);
+		const longest = drawing.labels.reduce((a, b) => (b.length > a.length ? b : a), '');
+		const count = drawing.labels.length;
+		// Assez petit pour tenir en largeur ET en hauteur (1,2 = hauteur d'une ligne)
+		const size = Math.min(fitFont(longest, box.w * 0.92, px(11)), (box.h * 0.9) / (count * 1.2));
+		if (size < px(7)) return null;
+		const lines = drawing.labels.map((text, i) => ({
+			text,
+			// Lignes réparties autour du milieu ; + 0,35 pour centrer le texte verticalement
+			y: middle.y + (i - (count - 1) / 2) * size * 1.2 + size * 0.35
+		}));
+		return { size, lines };
+	}
+</script>
+
+<!--
+	Un morceau de dessin réutilisable : une forme (rectangle ou cercle) avec ses
+	attributs. `cls` est la classe CSS (la couleur), `item` dit à quoi correspond la
+	forme, `isSelected` si elle doit être mise en évidence.
+-->
+{#snippet drawShape(shape: Shape, cls: string, item: PlanItem | null, isSelected: boolean)}
+	{#if shape.type === 'circle'}
+		<circle
+			cx={shape.x}
+			cy={shape.y}
+			r={shape.r}
+			class={cls}
+			class:selected={isSelected}
+			data-kind={item?.kind}
+			data-id={item?.id}
+		/>
+	{:else}
+		<rect
+			x={shape.x}
+			y={shape.y}
+			width={shape.w}
+			height={shape.h}
+			class={cls}
+			class:selected={isSelected}
+			data-kind={item?.kind}
+			data-id={item?.id}
+		/>
+	{/if}
+{/snippet}
+
+<div class="plan">
+	<!-- Les boutons de zoom ; type="button" : ils n'envoient pas le formulaire qui les entoure -->
+	<div class="zoom">
+		<button type="button" class="secondary" onclick={() => zoomButton(1 / 1.5)} aria-label="Dézoomer">−</button>
+		<button type="button" class="secondary" onclick={() => zoomButton(1.5)} aria-label="Zoomer">+</button>
+		<button type="button" class="secondary" onclick={() => (view = fullView)} disabled={!zoomed}>Tout voir</button>
+	</div>
+
+	<!-- bind:clientWidth et bind:clientHeight tiennent à jour la taille du dessin en pixels -->
+	<div class="frame" bind:clientWidth={boxWidth} bind:clientHeight={boxHeight}>
+		<!--
+			role="img" + aria-label : pour un lecteur d'écran, le plan est une image ;
+			son contenu reste lisible en liste sur la page du jardin.
+			aspect-ratio garde au dessin les proportions du jardin entier, même zoomé.
+		-->
+		<svg
+			bind:this={svg}
+			viewBox="{view.x} {view.y} {view.w} {view.h}"
+			style="aspect-ratio: {fullView.w} / {fullView.h}"
+			class:grab={zoomed && !editing}
+			class:editing
+			role="img"
+			aria-label="Plan du jardin"
+			onpointerdown={handlePointerDown}
+			onpointermove={handlePointerMove}
+			onpointerup={handlePointerUp}
+			onpointercancel={handlePointerCancel}
+			onwheel={handleWheel}
+		>
+			<!--
+				Un « clipPath » est un pochoir : ce qui est dessiné dans <g clip-path=…>
+				n'apparaît qu'à l'intérieur de sa forme. Ici, zones et grille s'arrêtent au contour.
+			-->
+			<defs>
+				<clipPath id="contour-{uid}">
+					{#if shownOutline}
+						<polygon points={toSvgPoints(shownOutline)} />
+					{:else}
+						<rect x="0" y="0" width={width} height={length} />
+					{/if}
+				</clipPath>
+			</defs>
+
+			<!-- Le terrain -->
+			{#if shownOutline}
+				<polygon points={toSvgPoints(shownOutline)} class="ground" />
+			{:else}
+				<rect x="0" y="0" width={width} height={length} class="ground" />
+			{/if}
+
+			<!-- Les zones, puis la grille d'un mètre par-dessus, toutes deux découpées au contour -->
+			<g clip-path="url(#contour-{uid})">
+				{#each placedZones as zone (zone.id)}
+					{#if !hidden({ kind: 'zones', id: zone.id })}
+						{@render drawShape(
+							zone.shape!,
+							`zone ${zone.exposure ?? 'none'}`,
+							{ kind: 'zones', id: zone.id },
+							sameItem({ kind: 'zones', id: zone.id }, selected)
+						)}
+					{/if}
+				{/each}
+
+				<!-- {#each { length: n }, i} répète n fois, avec i = 0, 1, 2… -->
+				{#each { length: Math.floor(width) + 1 }, i (i)}
+					<line x1={i} y1="0" x2={i} y2={length} class="grid" />
+				{/each}
+				{#each { length: Math.floor(length) + 1 }, i (i)}
+					<line x1="0" y1={i} x2={width} y2={i} class="grid" />
+				{/each}
+			</g>
+			{#if shownOutline}
+				<polygon points={toSvgPoints(shownOutline)} class="outline" />
+			{/if}
+
+			<!-- Les emplacements -->
+			{#each placedLocations as location (location.id)}
+				{#if !hidden({ kind: 'locations', id: location.id })}
+					{@render drawShape(
+						location.shape!,
+						`location ${location.kind}`,
+						{ kind: 'locations', id: location.id },
+						sameItem({ kind: 'locations', id: location.id }, selected)
+					)}
+				{/if}
+			{/each}
+
+			<!-- Les plantations, par-dessus ; les prévues en pointillés -->
+			{#each plantingDrawings as drawing (drawing.key)}
+				{#if !hidden(drawing.item) && !hidden({ kind: 'locations', id: drawing.locationId })}
+					{@render drawShape(
+						drawing.shape,
+						`planting ${drawing.status}`,
+						drawing.item,
+						selected?.kind === 'plantings' && drawing.ids.includes(selected.id)
+					)}
+				{/if}
+			{/each}
+
+			<!--
+				Les noms, tout en haut, à taille fixe à l'écran ; un nom qui ne tient pas
+				n'est pas affiché (il apparaît en zoomant). pointer-events: none laisse
+				passer les touchers jusqu'aux formes.
+			-->
+			{#each placedZones as zone (zone.id)}
+				{@const box = bounds(zone.shape!)}
+				{@const size = fitFont(zone.name, box.w * 0.9, px(12))}
+				{#if size >= px(7) && !hidden({ kind: 'zones', id: zone.id })}
+					<text x={box.x + px(5)} y={box.y + size * 1.3} font-size={size} class="zone-label">{zone.name}</text>
+				{/if}
+			{/each}
+			{#each placedLocations as location (location.id)}
+				{@const box = bounds(location.shape!)}
+				{@const size = fitFont(location.name, box.w * 1.6, px(11))}
+				{#if size >= px(7) && !hidden({ kind: 'locations', id: location.id })}
+					<!-- Le nom d'un emplacement s'écrit juste au-dessus de lui -->
+					<text x={box.x + box.w / 2} y={box.y - size * 0.35} font-size={size} class="location-label">
+						{location.name}
+					</text>
+				{/if}
+			{/each}
+			{#each plantingDrawings as drawing (drawing.key)}
+				{#if !hidden(drawing.item) && !hidden({ kind: 'locations', id: drawing.locationId })}
+					{#if drawing.shape.type === 'circle' && drawing.ids.length === 1 && drawing.shape.r < px(30)}
+						<!-- Un petit rond (un pied) : son nom à côté, pas dedans -->
+						<text
+							x={drawing.shape.x + drawing.shape.r + px(3)}
+							y={drawing.shape.y + px(4)}
+							font-size={px(10)}
+							class="planting-label beside">{drawing.labels[0]}</text
+						>
+					{:else}
+						{@const layout = plantingLabels(drawing)}
+						{#if layout}
+							{#each layout.lines as line, i (i)}
+								<text x={center(drawing.shape).x} y={line.y} font-size={layout.size} class="planting-label">
+									{line.text}
+								</text>
+							{/each}
+						{/if}
+					{/if}
+				{/if}
+			{/each}
+
+			<!-- La forme en cours de geste -->
+			{#if draft}
+				{@render drawShape(draft, 'draft', null, false)}
+			{/if}
+
+			<!-- Les poignées de l'élément en cours d'édition -->
+			{#if editing && selected?.kind !== 'outline' && currentShape && drag?.mode !== 'draw' && hasHandles(currentShape)}
+				{#each handlesOf(currentShape) as handle, i (i)}
+					<circle cx={handle.point.x} cy={handle.point.y} r={px(6)} class="handle" />
+				{/each}
+			{/if}
+
+			<!-- Le contour : ses sommets, et les milieux de côtés pour en ajouter -->
+			{#if editing && selected?.kind === 'outline' && !outlineDraft && shownOutline}
+				{#each midpoints(shownOutline) as point, i (i)}
+					<circle cx={point.x} cy={point.y} r={px(4)} class="handle middle" />
+				{/each}
+				{#each shownOutline as point, i (i)}
+					<circle cx={point.x} cy={point.y} r={px(6)} class="handle" />
+				{/each}
+			{/if}
+
+			<!-- Le contour en cours de tracé : les points posés, et un trait jusqu'à la souris -->
+			{#if editing && outlineDraft && outlineDraft.length > 0}
+				<polyline
+					points={toSvgPoints(hover ? [...outlineDraft, hover] : outlineDraft)}
+					class="outline-draft"
+				/>
+				{#each outlineDraft as point, i (i)}
+					<circle cx={point.x} cy={point.y} r={px(i === 0 ? 8 : 5)} class="handle" class:first={i === 0} />
+				{/each}
+			{/if}
+		</svg>
+	</div>
+</div>
+
+<style>
+	.zoom {
+		display: flex;
+		gap: 0.4rem;
+		margin-bottom: 0.4rem;
+	}
+	.zoom button {
+		min-height: 36px;
+		min-width: 44px;
+		padding: 0.3rem 0.7rem;
+	}
+
+	svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		max-height: 75vh; /* sur ordinateur, le plan entier tient à l'écran */
+		background: var(--card);
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		user-select: none; /* pas de sélection de texte en glissant */
+	}
+	/*
+		touch-action: none empêche le doigt de faire défiler la page : utile quand on
+		trace, ou quand on a zoomé et que glisser déplace la vue.
+	*/
+	svg.editing {
+		touch-action: none;
+		cursor: crosshair;
+	}
+	svg.grab {
+		touch-action: none;
+		cursor: grab;
+	}
+
+	/*
+		vector-effect: non-scaling-stroke : l'épaisseur des traits est en pixels
+		d'écran, pas en mètres. Sinon un trait de 1 « unité » ferait 1 mètre de large.
+	*/
+	rect,
+	circle,
+	line,
+	polygon,
+	polyline {
+		vector-effect: non-scaling-stroke;
+	}
+
+	.ground {
+		fill: #f3f0e4;
+		stroke: var(--muted);
+		stroke-width: 1.5;
+	}
+	.grid {
+		stroke: #ddd6c6;
+		stroke-width: 0.5;
+	}
+	.outline {
+		fill: none;
+		stroke: var(--muted);
+		stroke-width: 2;
+	}
+
+	/* Zones : la couleur dit l'exposition */
+	.zone {
+		stroke: #bdb39c;
+		stroke-width: 1;
+	}
+	.zone.sun {
+		fill: #f6e7ae;
+	}
+	.zone.part_shade {
+		fill: #e3e9c9;
+	}
+	.zone.shade {
+		fill: #cfdcd2;
+	}
+	.zone.none {
+		fill: #ece7da;
+	}
+
+	/* Emplacements : couleur de terre ou de terre cuite */
+	.location {
+		stroke: #7a5c3e;
+		stroke-width: 1;
+	}
+	.location.ground {
+		fill: #d6bc94;
+	}
+	.location.raised_bed {
+		fill: #c49a6c;
+	}
+	.location.pot {
+		fill: #d08860;
+	}
+	.location.other {
+		fill: #c8c0b2;
+	}
+
+	/* Plantations : vert plein si en place, pointillés si prévue */
+	.planting {
+		stroke: var(--accent);
+		stroke-width: 1;
+	}
+	.planting.active {
+		fill: rgba(63, 107, 58, 0.55);
+	}
+	.planting.planned {
+		fill: rgba(63, 107, 58, 0.15);
+		stroke-dasharray: 4 3;
+		stroke-width: 1.5;
+	}
+
+	/* L'élément choisi, bien visible */
+	.selected {
+		stroke: #b3361f;
+		stroke-width: 3;
+	}
+
+	/* Le brouillon pendant un geste */
+	.draft {
+		fill: rgba(179, 54, 31, 0.15);
+		stroke: #b3361f;
+		stroke-width: 2;
+		stroke-dasharray: 5 3;
+		pointer-events: none;
+	}
+
+	/* Les poignées : ronds blancs cerclés de rouge */
+	.handle {
+		fill: white;
+		stroke: #b3361f;
+		stroke-width: 2;
+	}
+	.handle.middle {
+		fill: #b3361f;
+		opacity: 0.6;
+	}
+	.handle.first {
+		fill: #f4d8d2; /* le premier point du contour : cliquer dessus ferme le contour */
+	}
+	.outline-draft {
+		fill: none;
+		stroke: #b3361f;
+		stroke-width: 2;
+		stroke-dasharray: 6 4;
+	}
+
+	text {
+		pointer-events: none;
+		font-family: var(--font-body);
+	}
+	.zone-label {
+		fill: var(--muted);
+		font-style: italic;
+	}
+	.location-label,
+	.planting-label {
+		text-anchor: middle; /* centré horizontalement sur x */
+		fill: var(--ink);
+	}
+	.planting-label {
+		font-weight: 600;
+		fill: #1f3a1c;
+	}
+	.planting-label.beside {
+		text-anchor: start; /* à droite du point */
+	}
+</style>

@@ -1,0 +1,160 @@
+<!--
+	Situer une plantation sur le plan, dans le formulaire « Nouvelle plantation »
+	et sur la fiche d'une plantation.
+	- Toucher l'endroit où l'on a planté : un rond de 20 cm (un pied).
+	- Glisser : un rectangle ou une bande (un rang de semis, une partie du bac).
+	- Ne rien toucher : la plantation occupe tout son emplacement.
+	- Toucher un autre emplacement le choisit (sauf si allowLocationChange est false).
+	La vue zoome sur l'emplacement choisi ; « Tout voir » montre le jardin entier.
+-->
+<script lang="ts">
+	import { resolve } from '$app/paths';
+	import GardenPlan from './GardenPlan.svelte';
+	import { loadPlan, isIndoor, type GardenPlanData, type PlanPlanting } from '#lib/data/plan.ts';
+	import type { PlantingStatus } from '#lib/data/plantings.ts';
+	import { bounds, center, clampRect, contains, toRelative, type Shape } from '#lib/plan-geometry.ts';
+
+	type Props = {
+		gardenId: string;
+		plantingId?: string | null; // null : plantation pas encore créée
+		locationId: string | null; // l'emplacement choisi
+		shape: Shape | null; // la forme, relative à l'emplacement ; null = tout l'emplacement
+		label: string; // le nom affiché sur le plan
+		status: PlantingStatus;
+		allowLocationChange?: boolean; // toucher un autre emplacement le choisit-il ?
+		onchange?: (shape: Shape | null) => void; // appelée après chaque changement de forme
+	};
+	// $bindable() : la page peut écrire bind:locationId={…} ; quand ce composant
+	// change locationId, la variable de la page change aussi (dans les deux sens).
+	let {
+		gardenId,
+		plantingId = null,
+		locationId = $bindable(),
+		shape = $bindable(),
+		label,
+		status,
+		allowLocationChange = true,
+		onchange
+	}: Props = $props();
+
+	let plan = $state<GardenPlanData | null>(null);
+	let message = $state('');
+
+	async function load() {
+		try {
+			plan = await loadPlan(gardenId);
+			// Sur la fiche, la forme actuelle de la plantation arrive avec le plan
+			if (plantingId) {
+				shape = plan.plantings.find((planting) => planting.id === plantingId)?.shape ?? null;
+			}
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	// L'emplacement choisi, et les emplacements placés sur le plan du jardin
+	const location = $derived(plan?.locations.find((l) => l.id === locationId));
+	const placedLocations = $derived(
+		plan ? plan.locations.filter((l) => l.shape && !isIndoor(l, plan!.zones)) : []
+	);
+
+	// La plantation à placer, ajoutée aux autres pour être dessinée avec elles
+	const current = $derived<PlanPlanting>({
+		id: plantingId ?? 'nouvelle',
+		location_id: locationId ?? '',
+		status,
+		label: label || 'Nouvelle plantation',
+		shape
+	});
+	const plantings = $derived(
+		plan ? [...plan.plantings.filter((planting) => planting.id !== plantingId), current] : []
+	);
+
+	// Le geste terminé sur le plan (forme en position absolue)
+	function handleDraw(drawn: Shape) {
+		message = '';
+		const middle = center(drawn);
+		// L'emplacement visé : l'actuel s'il contient le geste, sinon celui qui le contient
+		const target =
+			location?.shape && contains(location.shape, middle)
+				? location
+				: placedLocations.find((l) => contains(l.shape!, middle));
+		if (!target?.shape) {
+			message = 'Touche un emplacement : un bac, un pot, de la pleine terre…';
+			return;
+		}
+		if (target.id !== locationId) {
+			if (!allowLocationChange) {
+				message = `La plantation reste dans « ${location?.name} ».`;
+				return;
+			}
+			locationId = target.id; // la page voit le changement (bind:locationId)
+		}
+		// Un rectangle qui déborde est rogné au bord de l'emplacement
+		const fitted = drawn.type === 'rect' ? clampRect(drawn, bounds(target.shape)) : drawn;
+		if (!fitted) return;
+		shape = toRelative(fitted, target.shape);
+		onchange?.(shape);
+	}
+
+	function useWholeLocation() {
+		shape = null;
+		onchange?.(null);
+	}
+
+	load();
+</script>
+
+{#if plan && (!plan.width || !plan.length)}
+	<p class="hint">
+		Pour situer tes plantations, dessine d'abord le
+		<a href={resolve('/jardins/[id]/plan', { id: gardenId })}>plan du jardin</a>.
+	</p>
+{:else if plan}
+	<p class="hint">
+		{#if !location}
+			Touche, sur le plan, l'emplacement où tu as planté.
+		{:else if !location.shape}
+			« {location.name} » n'est pas encore sur le plan : place-le depuis la
+			<a href={resolve('/jardins/[id]/plan', { id: gardenId })}>page du plan</a>.
+		{:else}
+			Touche l'endroit où tu as planté, ou glisse pour tracer un rang.
+			{#if !shape}Sans cela, la plantation occupe tout l'emplacement.{/if}
+		{/if}
+	</p>
+	<GardenPlan
+		width={plan.width!}
+		length={plan.length!}
+		outline={plan.outline}
+		zones={plan.zones}
+		locations={plan.locations}
+		{plantings}
+		selected={{ kind: 'plantings', id: current.id }}
+		editing={true}
+		clickRadius={0.1}
+		focus={location?.shape ?? null}
+		ondraw={handleDraw}
+	/>
+	{#if shape}
+		<p>
+			<button type="button" class="secondary" onclick={useWholeLocation}>Tout l'emplacement</button>
+		</p>
+	{/if}
+{/if}
+
+{#if message}
+	<p class="hint warning">{message}</p>
+{/if}
+
+<style>
+	.hint {
+		color: var(--muted);
+		font-size: 0.9rem;
+		font-weight: normal;
+		margin: 0 0 0.4rem;
+	}
+	.warning {
+		color: #b3361f;
+		font-weight: 600;
+	}
+</style>

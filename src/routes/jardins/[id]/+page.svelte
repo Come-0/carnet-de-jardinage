@@ -89,6 +89,8 @@
 {#if garden}
 	<h1>{garden.name}</h1>
 	<p>
+		<a href={resolve('/jardins/[id]/plan', { id: gardenId })}>Plan</a>
+		·
 		<a href={resolve('/jardins/[id]/plantations/nouvelle', { id: gardenId })}>+ Nouvelle plantation</a>
 		·
 		<a href={resolve('/jardins/[id]/a-cloturer', { id: gardenId })}>À clôturer</a>

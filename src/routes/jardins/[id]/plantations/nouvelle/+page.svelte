@@ -13,6 +13,8 @@
 		type PlantingOrigin
 	} from '#lib/data/plantings.ts';
 	import { today } from '#lib/format.ts';
+	import PlantingPlacer from '#lib/components/PlantingPlacer.svelte';
+	import type { Shape } from '#lib/plan-geometry.ts';
 
 	let { params }: PageProps = $props();
 	const gardenId = $derived(params.id);
@@ -33,6 +35,18 @@
 	let plantedOn = $state(today()); // aujourd'hui par défaut
 	let origin = $state<PlantingOrigin | null>(null);
 	let plantCount = $state<number | null>(null);
+	// La place sur le plan (facultative), relative à l'emplacement
+	let plantingShape = $state<Shape | null>(null);
+
+	// Le nom affiché sur le plan : l'espèce, et la variété sauf si c'est « Commune »
+	const chosenVariety = $derived(varieties.find((variety) => variety.id === varietyId));
+	const plantingLabel = $derived(
+		!chosenVariety
+			? ''
+			: chosenVariety.name === 'Commune'
+				? chosenVariety.species_name
+				: `${chosenVariety.species_name} ${chosenVariety.name}`
+	);
 
 	async function load() {
 		try {
@@ -61,7 +75,8 @@
 				planted_on: plantedOn,
 				origin,
 				// Une case nombre vidée peut donner `undefined` : `?? null` le remplace par null
-				plant_count: plantCount ?? null
+				plant_count: plantCount ?? null,
+				shape: plantingShape
 			});
 			// goto change de page depuis le code, comme un clic sur un lien :
 			// on ouvre directement la fiche de la plantation qu'on vient de créer.
@@ -104,13 +119,29 @@
 
 		<label>
 			Emplacement
-			<select bind:value={locationId}>
+			<!-- Changer d'emplacement efface la place choisie sur le plan dans l'ancien -->
+			<select bind:value={locationId} onchange={() => (plantingShape = null)}>
 				<option value={null}>Choisir…</option>
 				{#each locations as location (location.id)}
 					<option value={location.id}>{location.name}</option>
 				{/each}
 			</select>
 		</label>
+
+		<!--
+			Un <fieldset> regroupe des éléments d'un formulaire sous un titre (<legend>).
+			Le plan peut aussi choisir l'emplacement : bind:locationId relie les deux.
+		-->
+		<fieldset>
+			<legend>Où exactement ? (facultatif)</legend>
+			<PlantingPlacer
+				{gardenId}
+				bind:locationId
+				bind:shape={plantingShape}
+				label={plantingLabel}
+				{status}
+			/>
+		</fieldset>
 
 		<label>
 			Statut
@@ -153,3 +184,17 @@
 {#if message}
 	<p class="message">{message}</p>
 {/if}
+
+<style>
+	fieldset {
+		border: none;
+		padding: 0;
+		margin: 0;
+		min-width: 0; /* sinon un fieldset refuse de rétrécir sous la largeur du plan */
+	}
+	legend {
+		font-weight: 600;
+		font-size: 0.95rem;
+		margin-bottom: 0.25rem;
+	}
+</style>

@@ -1,6 +1,7 @@
 // Plantations : une variété, dans un emplacement, à une date.
 // C'est la « manip » du cahier de labo : conditions de départ, journal, récoltes, bilan.
 import { supabase } from './supabase';
+import type { Shape } from '#lib/plan-geometry.ts';
 import type { LocationKind } from './locations';
 import type { Exposure } from './zones';
 
@@ -68,6 +69,7 @@ export type NewPlanting = {
 	planted_on: string;
 	origin: PlantingOrigin | null;
 	plant_count: number | null;
+	shape: Shape | null; // place sur le plan, relative à l'emplacement (null = tout l'emplacement)
 };
 
 // Le bilan qu'on écrit en clôturant une plantation

@@ -18,6 +18,11 @@
 		type JournalKind
 	} from '#lib/data/journal.ts';
 	import { listHarvests, addHarvest, totalsByUnit, type Harvest } from '#lib/data/harvests.ts';
+	import { uploadPhoto, photoUrls } from '#lib/data/photos.ts';
+	import { compressImage } from '#lib/image.ts';
+	import { saveShape } from '#lib/data/plan.ts';
+	import PlantingPlacer from '#lib/components/PlantingPlacer.svelte';
+	import type { Shape } from '#lib/plan-geometry.ts';
 	import { today, formatDate, formatNumber } from '#lib/format.ts';
 
 	let { params }: PageProps = $props();
@@ -28,6 +33,16 @@
 	let journal = $state<JournalEntry[]>([]);
 	let harvests = $state<Harvest[]>([]);
 	let message = $state('');
+
+	// Enregistre la place de la plantation sur le plan, dès qu'on la change
+	async function savePosition(shape: Shape | null) {
+		try {
+			await saveShape('plantings', plantingId, shape);
+			message = 'Place sur le plan enregistrée.';
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
 
 	// Les totaux récoltés, unité par unité, recalculés dès que `harvests` change
 	const totals = $derived(totalsByUnit(harvests));
@@ -45,6 +60,12 @@
 	let entryKind = $state<JournalKind>('note');
 	let entryBody = $state('');
 	let entryBusy = $state(false);
+	// La case « photo » elle-même : bind:this range l'élément HTML dans cette variable,
+	// pour lire le fichier choisi (photoInput.files) et vider la case après l'envoi.
+	let photoInput = $state<HTMLInputElement>();
+
+	// Les adresses affichables des photos du journal : chemin → adresse
+	let urls = $state<Record<string, string>>({});
 
 	// --- Formulaire « marquer comme plantée » (pour une plantation prévue) ---
 	let plantedDate = $state(today());
@@ -64,10 +85,19 @@
 			planting = await getPlanting(plantingId);
 			fillReviewForm(planting);
 			harvests = await listHarvests(plantingId);
-			journal = await listJournal(plantingId);
+			await loadJournal();
 		} catch (error) {
 			message = (error as Error).message;
 		}
+	}
+
+	// Charge le journal, puis les adresses de ses photos
+	async function loadJournal() {
+		journal = await listJournal(plantingId);
+		// Les chemins des entrées qui ont une photo.
+		// `.filter((path) => path !== null)` écarte les entrées sans photo.
+		const paths = journal.map((entry) => entry.photo_path).filter((path) => path !== null);
+		urls = await photoUrls(paths);
 	}
 
 	// Préremplit le formulaire du bilan avec ce qui est déjà enregistré,
@@ -148,15 +178,25 @@
 		entryBusy = true;
 		message = '';
 		try {
+			// Une photo a-t-elle été choisie ? `?.[0]` : le premier fichier, s'il y en a un
+			const file = photoInput?.files?.[0];
+			let photoPath: string | null = null;
+			if (file) {
+				message = 'Envoi de la photo…';
+				const compressed = await compressImage(file);
+				photoPath = await uploadPhoto(gardenId, plantingId, compressed);
+			}
 			await addJournalEntry(plantingId, {
 				entry_on: entryDate,
 				kind: entryKind,
-				body: entryBody || null
+				body: entryBody || null,
+				photo_path: photoPath
 			});
-			journal = await listJournal(plantingId);
+			await loadJournal();
 			message = 'Entrée ajoutée au journal.';
 			entryKind = 'note';
 			entryBody = '';
+			if (photoInput) photoInput.value = ''; // vide la case photo
 		} catch (error) {
 			message = (error as Error).message;
 		} finally {
@@ -202,6 +242,23 @@
 			</label>
 			<button type="submit" disabled={plantedBusy}>C'est planté !</button>
 		</form>
+	{/if}
+
+	<!-- La place sur le plan, tant que la plantation est prévue ou en place -->
+	{#if planting.status === 'planned' || planting.status === 'active'}
+		<h2>Sur le plan</h2>
+		<PlantingPlacer
+			{gardenId}
+			{plantingId}
+			locationId={planting.location_id}
+			shape={null}
+			label={planting.variety_name === 'Commune'
+				? planting.species_name
+				: `${planting.species_name} ${planting.variety_name}`}
+			status={planting.status}
+			allowLocationChange={false}
+			onchange={savePosition}
+		/>
 	{/if}
 
 	<h2>Récoltes</h2>
@@ -283,6 +340,11 @@
 			<!-- <textarea> : une case de texte sur plusieurs lignes -->
 			<textarea bind:value={entryBody} rows="3"></textarea>
 		</label>
+		<label>
+			Photo
+			<!-- accept="image/*" : le téléphone propose l'appareil photo ou la galerie -->
+			<input type="file" accept="image/*" bind:this={photoInput} />
+		</label>
 		<button type="submit" disabled={entryBusy}>Ajouter au journal</button>
 	</form>
 
@@ -291,6 +353,12 @@
 			<li>
 				<strong>{formatDate(entry.entry_on)}</strong> · {journalKindLabels[entry.kind]}
 				{#if entry.body}<br />{entry.body}{/if}
+				{#if entry.photo_path && urls[entry.photo_path]}
+					<!-- Toucher la photo l'ouvre en grand dans un nouvel onglet -->
+					<a href={urls[entry.photo_path]} target="_blank" rel="noreferrer">
+						<img class="journal-photo" src={urls[entry.photo_path]} alt="Photo du {formatDate(entry.entry_on)}" />
+					</a>
+				{/if}
 			</li>
 		{:else}
 			<li>Le journal est vide.</li>

@@ -27,15 +27,17 @@ export type JournalEntry = {
 	entry_on: string; // date de l'entrée
 	kind: JournalKind;
 	body: string | null; // le texte libre
+	photo_path: string | null; // chemin de la photo dans le stockage, ou null
 };
 
 export type NewJournalEntry = {
 	entry_on: string;
 	kind: JournalKind;
 	body: string | null;
+	photo_path: string | null;
 };
 
-const COLUMNS = 'id, entry_on, kind, body';
+const COLUMNS = 'id, entry_on, kind, body, photo_path';
 
 // Les entrées d'une plantation, la plus récente en premier
 export async function listJournal(plantingId: string): Promise<JournalEntry[]> {
