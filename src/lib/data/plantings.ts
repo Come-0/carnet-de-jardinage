@@ -2,6 +2,7 @@
 // C'est la « manip » du cahier de labo : conditions de départ, journal, récoltes, bilan.
 import { supabase } from './supabase';
 import type { Shape } from '#lib/plan-geometry.ts';
+import type { Toxicity } from './catalog.ts';
 import type { LocationKind } from './locations';
 import type { Exposure } from './zones';
 
@@ -58,6 +59,8 @@ export type Planting = {
 	// Les noms joints depuis d'autres tables
 	variety_name: string;
 	variety_link: string | null; // page de conseils de la variété
+	variety_toxicity: Toxicity | null; // pour afficher la zone de danger
+	variety_toxicity_notes: string | null;
 	species_name: string;
 	location_name: string;
 };
@@ -110,7 +113,7 @@ export type PlantingWithContext = Planting & {
 // le résultat contient { variety: { name: …, species: { name: … } } }.
 const BASE_COLUMNS =
 	'id, garden_id, location_id, variety_id, status, planted_on, origin, plant_count, ' +
-	'ended_on, end_cause, rating, redo, review, variety:varieties(name, link, species(name))';
+	'ended_on, end_cause, rating, redo, review, variety:varieties(name, link, toxicity, toxicity_notes, species(name))';
 
 // Lecture simple : on joint aussi le nom de l'emplacement
 const COLUMNS = BASE_COLUMNS + ', location:locations(name)';
@@ -144,6 +147,8 @@ function toPlanting(row: any): Planting {
 		review: row.review,
 		variety_name: row.variety.name,
 		variety_link: row.variety.link,
+		variety_toxicity: row.variety.toxicity,
+		variety_toxicity_notes: row.variety.toxicity_notes,
 		species_name: row.variety.species.name,
 		location_name: row.location.name
 	};

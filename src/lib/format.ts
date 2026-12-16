@@ -21,3 +21,10 @@ export function formatDate(isoDate: string): string {
 export function formatNumber(value: number): string {
 	return value.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
 }
+
+// Première lettre en majuscule, espaces autour enlevés : ' thym ' → 'Thym'
+// (la base fait la même chose à l'enregistrement : voir 09_catalogue_graines.sql)
+export function capitalizeFirst(text: string): string {
+	const clean = text.trim();
+	return clean.charAt(0).toUpperCase() + clean.slice(1);
+}

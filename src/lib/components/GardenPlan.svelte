@@ -46,6 +46,8 @@
 		sameItem,
 		isIndoor,
 		plantingShapeOnPlan,
+		gardenGround,
+		GARDEN_ORIGIN,
 		type PlanZone,
 		type PlanLocation,
 		type PlanPlanting,
@@ -69,6 +71,7 @@
 		clickShape?: ((point: Point) => Shape) | null;
 		focus?: Shape | null; // la vue se centre sur cette forme (null : tout le jardin)
 		polygonDraft?: Point[] | null; // polygone en cours de tracé, point par point
+		photos?: Record<string, string>; // la dernière photo de chaque plantation (id → adresse)
 		onselect?: (item: PlanItem | null) => void; // une forme touchée (consultation)
 		ondraw?: (shape: Shape) => void; // une forme tracée, déplacée ou redimensionnée
 		onpoint?: (point: Point) => void; // un clic pendant le tracé d'un polygone
@@ -88,6 +91,7 @@
 		clickShape = null,
 		focus = null,
 		polygonDraft = null,
+		photos = {},
 		onselect,
 		ondraw,
 		onpoint,
@@ -165,6 +169,8 @@
 	const placedLocations = $derived(
 		locations.filter((location) => location.shape && !isIndoor(location, zones))
 	);
+	// La pleine terre de tout le jardin : c'est le terrain lui-même (pas de forme à elle)
+	const ground = $derived(gardenGround(locations));
 
 	// Les plantations à dessiner. Celles qui n'ont pas de forme propre occupent tout
 	// leur emplacement : on les regroupe en UNE forme par emplacement, avec un nom
@@ -211,8 +217,29 @@
 				});
 			}
 		}
+		// Les plantations du sol du jardin qui ont une place précise (repère : le coin du jardin)
+		if (ground) {
+			for (const planting of plantings.filter((p) => p.location_id === ground!.id && p.shape)) {
+				result.push({
+					key: planting.id,
+					locationId: ground.id,
+					ids: [planting.id],
+					shape: toAbsolute(planting.shape!, GARDEN_ORIGIN),
+					status: planting.status,
+					labels: [planting.label],
+					item: { kind: 'plantings', id: planting.id }
+				});
+			}
+		}
 		return result;
 	});
+
+	// Une photo n'apparaît dans une plantation que si celle-ci fait au moins
+	// 56 pixels à l'écran : de loin, le plan reste lisible ; en zoomant, les photos viennent
+	function showsPhoto(shape: Shape): boolean {
+		const box = bounds(shape);
+		return Math.max(box.w, box.h) * scale >= 56;
+	}
 
 	// La forme actuelle de l'élément choisi, en position absolue (ou null)
 	const selectedShape = $derived.by((): Shape | null => {
@@ -539,6 +566,17 @@
 	{/if}
 {/snippet}
 
+<!-- La forme seule, sans couleur ni attribut : sert de pochoir aux photos -->
+{#snippet bare(shape: Shape)}
+	{#if shape.type === 'circle'}
+		<circle cx={shape.x} cy={shape.y} r={shape.r} />
+	{:else if shape.type === 'polygon'}
+		<polygon points={toSvgPoints(shape.points)} />
+	{:else}
+		<rect x={shape.x} y={shape.y} width={shape.w} height={shape.h} />
+	{/if}
+{/snippet}
+
 <div class="plan">
 	<!-- Les boutons de zoom ; type="button" : ils n'envoient pas le formulaire qui les entoure -->
 	<div class="zoom">
@@ -582,11 +620,25 @@
 				</clipPath>
 			</defs>
 
-			<!-- Le terrain -->
+			<!-- Le terrain. S'il existe une « pleine terre de tout le jardin », toucher le
+			     terrain la sélectionne (data-kind / data-id, comme les autres formes) -->
 			{#if shownOutline}
-				<polygon points={toSvgPoints(shownOutline)} class="ground" />
+				<polygon
+					points={toSvgPoints(shownOutline)}
+					class="ground"
+					data-kind={ground ? 'locations' : undefined}
+					data-id={ground?.id}
+				/>
 			{:else}
-				<rect x="0" y="0" width={width} height={length} class="ground" />
+				<rect
+					x="0"
+					y="0"
+					{width}
+					height={length}
+					class="ground"
+					data-kind={ground ? 'locations' : undefined}
+					data-id={ground?.id}
+				/>
 			{/if}
 
 			<!-- Les zones, puis la grille d'un mètre par-dessus, toutes deux découpées au contour -->
@@ -639,6 +691,29 @@
 			{/each}
 
 			<!--
+				Les photos, dans leur plantation, quand on a assez zoomé. Chacune est
+				découpée à la forme de sa plantation par un pochoir (clipPath) ;
+				« slice » remplit la forme en coupant ce qui dépasse, sans déformer.
+			-->
+			{#each plantingDrawings as drawing (drawing.key)}
+				{@const photo = drawing.ids.length === 1 ? photos[drawing.ids[0]] : undefined}
+				{#if photo && showsPhoto(drawing.shape) && !hidden(drawing.item)}
+					{@const box = bounds(drawing.shape)}
+					<clipPath id="photo-{uid}-{drawing.key}">{@render bare(drawing.shape)}</clipPath>
+					<image
+						href={photo}
+						x={box.x}
+						y={box.y}
+						width={box.w}
+						height={box.h}
+						preserveAspectRatio="xMidYMid slice"
+						clip-path="url(#photo-{uid}-{drawing.key})"
+						class="thumb"
+					/>
+				{/if}
+			{/each}
+
+			<!--
 				Les noms, tout en haut, à taille fixe à l'écran ; un nom qui ne tient pas
 				n'est pas affiché (il apparaît en zoomant). pointer-events: none laisse
 				passer les touchers jusqu'aux formes.
@@ -668,13 +743,20 @@
 							x={drawing.shape.x + drawing.shape.r + px(3)}
 							y={drawing.shape.y + px(4)}
 							font-size={px(10)}
+							stroke-width={px(2.5)}
 							class="planting-label beside">{drawing.labels[0]}</text
 						>
 					{:else}
 						{@const layout = plantingLabels(drawing)}
 						{#if layout}
 							{#each layout.lines as line, i (i)}
-								<text x={center(drawing.shape).x} y={line.y} font-size={layout.size} class="planting-label">
+								<text
+									x={center(drawing.shape).x}
+									y={line.y}
+									font-size={layout.size}
+									stroke-width={px(2.5)}
+									class="planting-label"
+								>
 									{line.text}
 								</text>
 							{/each}
@@ -779,14 +861,18 @@
 		stroke: var(--muted);
 		stroke-width: 1.5;
 	}
+	/* La grille et le trait du contour sont du décor : pointer-events: none laisse
+	   passer les touchers jusqu'à la zone ou au terrain qui est dessous */
 	.grid {
 		stroke: #ddd6c6;
 		stroke-width: 0.5;
+		pointer-events: none;
 	}
 	.outline {
 		fill: none;
 		stroke: var(--muted);
 		stroke-width: 2;
+		pointer-events: none;
 	}
 
 	/* Zones : la couleur dit l'exposition */
@@ -887,9 +973,16 @@
 		text-anchor: middle; /* centré horizontalement sur x */
 		fill: var(--ink);
 	}
+	/* Un liseré blanc autour des noms de plantes : lisibles même sur une photo */
 	.planting-label {
 		font-weight: 600;
 		fill: #1f3a1c;
+		stroke: rgba(255, 255, 255, 0.85);
+		stroke-linejoin: round;
+		paint-order: stroke;
+	}
+	.thumb {
+		pointer-events: none; /* un toucher sur la photo atteint la plantation dessous */
 	}
 	.planting-label.beside {
 		text-anchor: start; /* à droite du point */

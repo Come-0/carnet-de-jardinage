@@ -25,6 +25,8 @@
 		listLocations,
 		createLocation,
 		updateLocation,
+		makeGardenGround,
+		clearGardenGround,
 		listSubstrates,
 		moveLocation,
 		kindLabels,
@@ -138,10 +140,11 @@
 	}
 
 	// --- Emplacements ---
-	async function handleCreateLocation(fields: NewLocation) {
+	async function handleCreateLocation(fields: NewLocation, coversGarden: boolean) {
 		message = '';
 		try {
-			await createLocation(gardenId, fields);
+			const created = await createLocation(gardenId, fields);
+			if (coversGarden) await makeGardenGround(created.id);
 			locations = await listLocations(gardenId);
 			substrates = await listSubstrates(); // un nouveau substrat rejoint la liste
 			message = `${fields.name} a été ajouté.`;
@@ -151,10 +154,14 @@
 		}
 	}
 
-	async function handleUpdateLocation(id: string, fields: NewLocation) {
+	async function handleUpdateLocation(id: string, fields: NewLocation, coversGarden: boolean) {
 		message = '';
+		const before = locations.find((location) => location.id === id);
 		try {
 			await updateLocation(id, fields);
+			// La case « pleine terre de tout le jardin » a changé ?
+			if (coversGarden && !before?.covers_garden) await makeGardenGround(id);
+			if (!coversGarden && before?.covers_garden) await clearGardenGround(id);
 			locations = await listLocations(gardenId);
 			substrates = await listSubstrates();
 			editingLocationId = null;
@@ -274,7 +281,7 @@
 						{zones}
 						{substrates}
 						submitLabel="Enregistrer"
-						onsave={(fields) => handleUpdateLocation(location.id, fields)}
+						onsave={(fields, coversGarden) => handleUpdateLocation(location.id, fields, coversGarden)}
 						oncancel={() => (editingLocationId = null)}
 					/>
 				{:else}
@@ -284,6 +291,7 @@
 						{#if location.substrate} · {location.substrate}{/if}
 						{#if sizeText(location)} · {sizeText(location)}{/if}
 						{#if location.is_mobile} · mobile{/if}
+						{#if location.covers_garden} · tout le jardin{/if}
 					</span>
 					<button type="button" class="secondary small" onclick={() => (editingLocationId = location.id)}>
 						Modifier

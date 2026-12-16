@@ -16,6 +16,9 @@
 		savePlanOutline,
 		saveShape,
 		isIndoor,
+		gardenGround,
+		referenceShape,
+		plantingShapeOnPlan,
 		type GardenPlanData,
 		type PlanItem,
 		type PlanItemKind,
@@ -25,6 +28,7 @@
 	import { moveLocation, kindLabels } from '#lib/data/locations.ts';
 	import { exposureLabels } from '#lib/data/zones.ts';
 	import { statusLabels } from '#lib/data/plantings.ts';
+	import { isDangerous, toxicityLabels } from '#lib/data/catalog.ts';
 	import {
 		bounds,
 		center,
@@ -159,17 +163,53 @@
 		polygonDraft = drawAs === 'polygon' && selectedZone?.shape?.type !== 'polygon' ? [] : null;
 	}
 
-	// Choisir dans le menu de la barre d'édition : pour une plantation, on zoome sur son bac
+	// La pleine terre de tout le jardin, s'il y en a une
+	const ground = $derived(plan ? gardenGround(plan.locations) : undefined);
+
+	// Où zoomer pour une plantation : sur son bac ou son pot ; en pleine terre,
+	// sur la plantation elle-même
+	function plantingFocus(): Shape | null {
+		if (!selectedPlanting || !plan) return null;
+		return plantingLocation?.shape ?? plantingShapeOnPlan(selectedPlanting, plan.locations);
+	}
+
+	// Choisir dans le menu de la barre d'édition : pour une plantation, on zoome
 	function chooseFromList(key: string) {
 		choose(key);
-		if (selectedPlanting && plantingLocation?.shape) focus = { ...plantingLocation.shape };
+		const shape = plantingFocus();
+		if (shape) focus = { ...shape };
 	}
 
 	// La forme sur laquelle zoomer pour l'élément touché
 	function zoomOnSelection() {
-		const shape = selectedPlanting ? plantingLocation?.shape : selectedShape;
+		const shape = selectedPlanting ? plantingFocus() : selectedShape;
 		if (shape) focus = { ...shape };
 	}
+
+	// Pour la zone touchée : ses bacs et pots, et ce qui pousse en pleine terre
+	// à l'intérieur (les plantations du sol du jardin dont le centre est dans la zone)
+	const zoneLocations = $derived(
+		selectedZone && plan ? plan.locations.filter((l) => l.zone_id === selectedZone.id && !l.covers_garden) : []
+	);
+	const zoneGroundPlantings = $derived.by(() => {
+		if (!selectedZone?.shape || !ground || !plan) return [];
+		const zoneShape = selectedZone.shape;
+		return plan.plantings.filter((planting) => {
+			if (planting.location_id !== ground!.id) return false;
+			const shape = plantingShapeOnPlan(planting, plan!.locations);
+			return shape !== null && contains(zoneShape, center(shape));
+		});
+	});
+
+	// Le point est-il dans le jardin (dans son contour, ou dans le cadre) ?
+	function insideGarden(point: Point): boolean {
+		if (!plan) return false;
+		if (plan.outline) return contains({ type: 'polygon', points: plan.outline }, point);
+		return point.x >= 0 && point.y >= 0 && point.x <= plan.width! && point.y <= plan.length!;
+	}
+
+	// Le panneau de ce qu'on a touché : hors édition, quand un élément est choisi
+	const showPanel = $derived(!editing && selected !== null && selected.kind !== 'outline');
 
 	function startEditing() {
 		editing = true;
@@ -186,8 +226,11 @@
 	// --- Ce qui reste à placer ---
 	// Les zones et emplacements du jardin (pas ceux de l'intérieur)
 	const outdoorZones = $derived(plan ? plan.zones.filter((zone) => zone.exposure !== 'indoor') : []);
+	// (sans la pleine terre de tout le jardin : c'est le terrain, il n'y a rien à placer)
 	const outdoorLocations = $derived(
-		plan ? plan.locations.filter((location) => !isIndoor(location, plan!.zones)) : []
+		plan
+			? plan.locations.filter((location) => !isIndoor(location, plan!.zones) && !location.covers_garden)
+			: []
 	);
 	const indoorLocations = $derived(
 		plan ? plan.locations.filter((location) => isIndoor(location, plan!.zones)) : []
@@ -245,20 +288,21 @@
 		message = '';
 		if (selectedPlanting) {
 			// Une plantation reste dans son emplacement, et sa forme est rangée
-			// par rapport à lui (voir plan-geometry.ts)
+			// par rapport à lui (voir plan-geometry.ts) ; en pleine terre de tout
+			// le jardin, par rapport au coin du jardin
 			const location = plantingLocation;
-			if (!location?.shape) return;
-			const fitted =
-				shape.type === 'rect'
-					? clampRect(shape, bounds(location.shape))
-					: contains(location.shape, center(shape))
-						? shape
-						: null;
+			const reference = location ? referenceShape(location) : null;
+			if (!location || !reference) return;
+			const limits = location.shape
+				? bounds(location.shape)
+				: ({ type: 'rect', x: 0, y: 0, w: plan.width!, h: plan.length! } as const);
+			const inside = location.shape ? contains(location.shape, center(shape)) : insideGarden(center(shape));
+			const fitted = shape.type === 'rect' ? clampRect(shape, limits) : inside ? shape : null;
 			if (!fitted) {
-				message = "La plantation doit rester dans son emplacement.";
+				message = 'La plantation doit rester dans son emplacement.';
 				return;
 			}
-			await storeShape('plantings', selected.id, toRelative(fitted, location.shape));
+			await storeShape('plantings', selected.id, toRelative(fitted, reference));
 		} else {
 			await storeShape(selected.kind, selected.id, shape);
 		}
@@ -381,7 +425,7 @@
 							<!-- Impossible de placer une plantation tant que son emplacement n'est pas sur le plan -->
 							<option
 								value="plantings:{planting.id}"
-								disabled={!location?.shape || isIndoor(location, plan.zones)}
+								disabled={!location || (!location.shape && !location.covers_garden) || isIndoor(location, plan.zones)}
 							>
 								{planting.label} ({location?.name}){planting.shape ? '' : " · tout l'emplacement"}
 							</option>
@@ -500,79 +544,122 @@
 		</div>
 	{/if}
 
-	<!-- Le plan, plus large que la colonne de texte sur un grand écran -->
-	<div class="plan-wide">
-		<GardenPlan
-			width={plan.width!}
-			length={plan.length!}
-			outline={plan.outline}
-			zones={plan.zones}
-			locations={plan.locations}
-			plantings={plan.plantings}
-			{selected}
-			{editing}
-			{drawAs}
-			{clickShape}
-			{focus}
-			{polygonDraft}
-			onselect={(item) => choose(item ? `${item.kind}:${item.id}` : '')}
-			ondraw={handleDraw}
-			onpoint={handlePoint}
-			onpolygon={savePolygon}
-		/>
-	</div>
+	<!--
+		Le plan, plus large que la colonne de texte sur un grand écran ; ce qu'on a
+		touché s'affiche à côté (sur ordinateur) ou en dessous (sur téléphone).
+	-->
+	<div class="plan-wide" class:with-panel={showPanel}>
+		<div>
+			<GardenPlan
+				width={plan.width!}
+				length={plan.length!}
+				outline={plan.outline}
+				zones={plan.zones}
+				locations={plan.locations}
+				plantings={plan.plantings}
+				{selected}
+				{editing}
+				{drawAs}
+				{clickShape}
+				{focus}
+				{polygonDraft}
+				onselect={(item) => choose(item ? `${item.kind}:${item.id}` : '')}
+				ondraw={handleDraw}
+				onpoint={handlePoint}
+				onpolygon={savePolygon}
+				photos={plan.photos}
+			/>
 
-	<p class="legend">
-		<span class="swatch sun"></span> Plein soleil
-		<span class="swatch part_shade"></span> Mi-ombre
-		<span class="swatch shade"></span> Ombre
-		<span class="swatch active"></span> En place
-		<span class="swatch planned"></span> Prévue
-		· 1 carreau = 1 m
-	</p>
+		<p class="legend">
+			<span class="swatch sun"></span> Plein soleil
+			<span class="swatch part_shade"></span> Mi-ombre
+			<span class="swatch shade"></span> Ombre
+			<span class="swatch active"></span> En place
+			<span class="swatch planned"></span> Prévue
+			· 1 carreau = 1 m
+		</p>
+		</div>
 
-	<!-- Ce qu'on a touché sur le plan (hors édition) -->
-	{#if !editing && selected && selected.kind !== 'outline'}
-		<section class="toolbar">
-			{#if selectedZone}
-				<h2>{selectedZone.name}</h2>
-				{#if selectedZone.exposure}<p>{exposureLabels[selectedZone.exposure]}</p>{/if}
-			{:else if selectedLocation}
-				<h2>{selectedLocation.name} <small>({kindLabels[selectedLocation.kind]})</small></h2>
-				<ul>
-					{#each plan.plantings.filter((p) => p.location_id === selectedLocation.id) as planting (planting.id)}
-						<li>
-							<a href={resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId: planting.id })}>
-								{planting.label}
+		<!-- Ce qu'on a touché sur le plan (hors édition) -->
+		{#if showPanel && selected}
+			<section class="toolbar panel">
+				{#if selectedZone}
+					<h2>{selectedZone.name}</h2>
+					{#if selectedZone.exposure}<p>{exposureLabels[selectedZone.exposure]}</p>{/if}
+					{#if zoneLocations.length > 0}
+						<p><strong>Bacs et pots :</strong> {zoneLocations.map((l) => l.name).join(', ')}</p>
+					{/if}
+					{#if ground}
+						<!-- Ce qui pousse en pleine terre dans cette zone -->
+						<p><strong>En pleine terre ici :</strong></p>
+						<ul>
+							{#each zoneGroundPlantings as planting (planting.id)}
+								<li>
+									<a href={resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId: planting.id })}>
+										{planting.label}
+									</a>
+									· {statusLabels[planting.status]}
+								</li>
+							{:else}
+								<li>Rien pour l'instant.</li>
+							{/each}
+						</ul>
+						<p>
+							<a href={resolve(`/jardins/[id]/plantations/nouvelle?emplacement=${ground.id}`, { id: gardenId })}>
+								+ Planter en pleine terre
 							</a>
-							· {statusLabels[planting.status]}
-						</li>
+						</p>
+					{/if}
+				{:else if selectedLocation}
+					<h2>{selectedLocation.name} <small>({selectedLocation.covers_garden ? 'tout le jardin' : kindLabels[selectedLocation.kind]})</small></h2>
+					<ul>
+						{#each plan.plantings.filter((p) => p.location_id === selectedLocation.id) as planting (planting.id)}
+							<li>
+								<a href={resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId: planting.id })}>
+									{planting.label}
+								</a>
+								· {statusLabels[planting.status]}
+							</li>
+						{:else}
+							<li>Rien pour l'instant.</li>
+						{/each}
+					</ul>
+					<p>
+						<a href={resolve(`/jardins/[id]/plantations/nouvelle?emplacement=${selectedLocation.id}`, { id: gardenId })}>
+							+ Planter ici
+						</a>
+					</p>
+				{:else if selectedPlanting}
+					<h2>{selectedPlanting.label}</h2>
+					<p>{statusLabels[selectedPlanting.status]} · {plantingLocation?.name}</p>
+					{#if isDangerous(selectedPlanting.toxicity)}
+						<p class="danger">⚠ {toxicityLabels[selectedPlanting.toxicity!]}</p>
+					{/if}
+					<!-- La dernière photo de son journal ; un toucher l'ouvre en grand -->
+					{#if plan.photos[selectedPlanting.id]}
+						<a href={plan.photos[selectedPlanting.id]} target="_blank" rel="noreferrer">
+							<img class="panel-photo" src={plan.photos[selectedPlanting.id]} alt="Dernière photo : {selectedPlanting.label}" />
+						</a>
 					{:else}
-						<li>Rien pour l'instant.</li>
-					{/each}
-				</ul>
-				<p>
-					<a href={resolve(`/jardins/[id]/plantations/nouvelle?emplacement=${selectedLocation.id}`, { id: gardenId })}>
-						+ Planter ici
-					</a>
-				</p>
-			{:else if selectedPlanting}
-				<h2>{selectedPlanting.label}</h2>
-				<p>{statusLabels[selectedPlanting.status]} · {plantingLocation?.name}</p>
-				<p>
-					<a href={resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId: selectedPlanting.id })}>
-						Ouvrir la fiche
-					</a>
-				</p>
-			{/if}
-			<div class="buttons">
-				{#if selectedShape || plantingLocation?.shape}
-					<button type="button" class="secondary" onclick={zoomOnSelection}>Zoomer ici</button>
+						<p class="hint">Pas encore de photo : ajoutes-en une depuis le journal de sa fiche.</p>
+					{/if}
+					<p>
+						<a href={resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId: selectedPlanting.id })}>
+							Ouvrir la fiche
+						</a>
+					</p>
 				{/if}
-				<button type="button" class="secondary" onclick={startEditing}>Modifier sur le plan</button>
-			</div>
-		</section>
-	{/if}
+				<div class="buttons">
+					{#if selectedShape || plantingLocation?.shape || (selectedPlanting && plantingFocus())}
+						<button type="button" class="secondary" onclick={zoomOnSelection}>Zoomer ici</button>
+					{/if}
+					{#if !selectedLocation?.covers_garden}
+						<button type="button" class="secondary" onclick={startEditing}>Modifier sur le plan</button>
+					{/if}
+				</div>
+			</section>
+		{/if}
+	</div>
 
 	{#if indoorLocations.length > 0}
 		<p>
@@ -614,6 +701,28 @@
 	.plan-wide {
 		width: min(95vw, 64rem);
 		margin-left: calc(50% - min(47.5vw, 32rem));
+	}
+	/* Sur un grand écran, le panneau se range à droite du plan, et reste visible
+	   quand on fait défiler la page (sticky) */
+	@media (min-width: 900px) {
+		.plan-wide.with-panel {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) 17rem; /* le plan prend la place restante */
+			gap: 1rem;
+			align-items: start;
+		}
+		.panel {
+			position: sticky;
+			top: 1rem;
+			margin-top: 2.6rem; /* aligné sur le dessin, sous les boutons de zoom */
+		}
+	}
+	.panel-photo {
+		display: block;
+		width: 100%;
+		max-height: 16rem;
+		object-fit: cover; /* remplit le cadre sans déformer la photo */
+		border-radius: var(--radius);
 	}
 
 	/* Les encadrés au-dessus et en dessous du plan, comme les formulaires */

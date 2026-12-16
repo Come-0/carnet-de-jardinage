@@ -3,12 +3,59 @@
 import { supabase } from './supabase';
 import { uniqueSorted } from './locations.ts';
 
-// Une variété, avec le nom de son espèce
-export type Variety = {
+// --- Les listes de choix, avec leurs libellés en français ---
+
+// Taille adulte, par fourchette (09_catalogue_graines.sql)
+export type SizeRange = 'xs' | 's' | 'm' | 'l' | 'xl' | 'xxl';
+export const sizeLabels: Record<SizeRange, string> = {
+	xs: 'moins de 30 cm',
+	s: '30 à 60 cm',
+	m: '60 cm à 1 m',
+	l: '1 à 2 m',
+	xl: '2 à 5 m',
+	xxl: 'plus de 5 m'
+};
+// L'ordre des tailles, pour trier de la plus petite à la plus grande
+const sizeOrder: SizeRange[] = ['xs', 's', 'm', 'l', 'xl', 'xxl'];
+
+// Exposition conseillée pour une variété
+export type SunNeed = 'sun' | 'sun_part' | 'part_shade' | 'part_shade_shade' | 'shade';
+export const sunNeedLabels: Record<SunNeed, string> = {
+	sun: 'Plein soleil',
+	sun_part: 'Soleil à mi-ombre',
+	part_shade: 'Mi-ombre',
+	part_shade_shade: 'Mi-ombre à ombre',
+	shade: 'Ombre'
+};
+
+// Toxicité d'une variété
+export type Toxicity = 'none' | 'irritant' | 'toxic' | 'very_toxic';
+export const toxicityLabels: Record<Toxicity, string> = {
+	none: 'Non toxique',
+	irritant: 'Irritante au contact',
+	toxic: 'Toxique si avalée',
+	very_toxic: 'Très toxique'
+};
+// Faut-il afficher un avertissement ?
+export function isDangerous(toxicity: Toxicity | null): boolean {
+	return toxicity !== null && toxicity !== 'none';
+}
+
+// --- Les types ---
+
+// Les champs d'une variété, tels que la base les range
+type VarietyColumns = {
 	id: string;
 	name: string; // ex. Cœur de bœuf
 	notes: string | null;
 	link: string | null; // adresse d'une page de conseils de culture
+	exposure: SunNeed | null;
+	toxicity: Toxicity | null;
+	toxicity_notes: string | null; // ex. « baies ; toxique pour les chats »
+};
+
+// Une variété, avec le nom de son espèce
+export type Variety = VarietyColumns & {
 	species_id: string;
 	species_name: string; // ex. Tomate
 };
@@ -17,12 +64,19 @@ export type Variety = {
 export type Species = {
 	id: string;
 	name: string;
-	category: string | null; // texte libre : légume, aromatique, fleur…
-	varieties: { id: string; name: string; notes: string | null; link: string | null }[];
+	tags: string[]; // usages : aromatique, médicinal, ornementale…
+	size_range: SizeRange | null;
+	perennial: boolean; // vivace ?
+	created_at: string;
+	varieties: VarietyColumns[];
 };
 
-// Ce qu'on fournit pour créer ou modifier une variété
-export type VarietyFields = { name: string; notes: string | null; link: string | null };
+// Ce qu'on fournit pour créer ou modifier une espèce, ou une variété
+export type SpeciesFields = Pick<Species, 'name' | 'tags' | 'size_range' | 'perennial'>;
+export type VarietyFields = Omit<VarietyColumns, 'id'>;
+
+// Les colonnes d'une variété, partagées par les lectures ci-dessous
+const VARIETY_COLUMNS = 'id, name, notes, link, exposure, toxicity, toxicity_notes';
 
 // Traduit les erreurs de la base qu'on peut rencontrer dans le catalogue
 function inFrench(error: { code: string; message: string }, what: 'espèce' | 'variété'): string {
@@ -34,13 +88,21 @@ function inFrench(error: { code: string; message: string }, what: 'espèce' | 'v
 	return error.message;
 }
 
+// Le nom à afficher pour une variété : « Tomate · Cœur de bœuf », ou juste
+// « Lavande » quand la variété n'est pas précisée (« Commune »)
+export function varietyLabel(variety: { name: string; species_name: string }): string {
+	return variety.name === 'Commune' ? variety.species_name : `${variety.species_name} · ${variety.name}`;
+}
+
+// --- Les lectures ---
+
 // Les espèces de MON catalogue, chacune avec ses variétés, triées par nom.
-// `varieties(id, name, notes)` demande à Supabase de joindre les variétés
-// de chaque espèce : il suit le lien varieties.species_id → species.id.
+// `varieties(…)` demande à Supabase de joindre les variétés de chaque espèce :
+// il suit le lien varieties.species_id → species.id.
 export async function listMySpecies(userId: string): Promise<Species[]> {
 	const { data, error } = await supabase
 		.from('species')
-		.select('id, name, category, varieties(id, name, notes, link)')
+		.select(`id, name, tags, size_range, perennial, created_at, varieties(${VARIETY_COLUMNS})`)
 		.eq('owner_id', userId)
 		.order('name');
 	if (error) throw new Error(error.message);
@@ -48,7 +110,7 @@ export async function listMySpecies(userId: string): Promise<Species[]> {
 	for (const species of data) {
 		species.varieties.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 	}
-	return data;
+	return data as Species[];
 }
 
 // Transforme une ligne renvoyée par Supabase en Variety « à plat » :
@@ -62,6 +124,9 @@ function toVariety(row: any): Variety {
 		name: row.name,
 		notes: row.notes,
 		link: row.link,
+		exposure: row.exposure,
+		toxicity: row.toxicity,
+		toxicity_notes: row.toxicity_notes,
 		species_id: row.species_id,
 		species_name: row.species.name
 	};
@@ -73,7 +138,7 @@ function toVariety(row: any): Variety {
 export async function listPlantableVarieties(): Promise<Variety[]> {
 	const { data, error } = await supabase
 		.from('varieties')
-		.select('id, name, notes, link, species_id, species(name)');
+		.select(`${VARIETY_COLUMNS}, species_id, species(name)`);
 	if (error) throw new Error(error.message);
 	const varieties = data.map(toVariety);
 	varieties.sort(
@@ -87,7 +152,7 @@ export async function listPlantableVarieties(): Promise<Variety[]> {
 export async function getVariety(id: string): Promise<Variety> {
 	const { data, error } = await supabase
 		.from('varieties')
-		.select('id, name, notes, link, species_id, species(name)')
+		.select(`${VARIETY_COLUMNS}, species_id, species(name)`)
 		.eq('id', id)
 		.single();
 	if (error?.code === 'PGRST116') throw new Error('Variété introuvable.');
@@ -95,18 +160,21 @@ export async function getVariety(id: string): Promise<Variety> {
 	return toVariety(data);
 }
 
-// Ajoute une espèce à mon catalogue (la base renseigne owner_id toute seule)
-export async function createSpecies(name: string, category: string): Promise<void> {
-	const { error } = await supabase.from('species').insert({ name, category: category || null });
+// --- Les écritures ---
+// La base range elle-même les noms (majuscule au début, sans espaces autour)
+// et les tags (sans doublons) : voir 09_catalogue_graines.sql.
+
+// Ajoute une espèce à mon catalogue et renvoie son identifiant
+// (la base renseigne owner_id toute seule)
+export async function createSpecies(fields: SpeciesFields): Promise<string> {
+	const { data, error } = await supabase.from('species').insert(fields).select('id').single();
 	if (error) throw new Error(inFrench(error, 'espèce'));
+	return data.id;
 }
 
-// Modifie le nom et la catégorie d'une espèce
-export async function updateSpecies(id: string, name: string, category: string): Promise<void> {
-	const { error } = await supabase
-		.from('species')
-		.update({ name, category: category || null })
-		.eq('id', id);
+// Modifie une espèce
+export async function updateSpecies(id: string, fields: SpeciesFields): Promise<void> {
+	const { error } = await supabase.from('species').update(fields).eq('id', id);
 	if (error) throw new Error(inFrench(error, 'espèce'));
 }
 
@@ -124,8 +192,50 @@ export async function updateVariety(id: string, fields: VarietyFields): Promise<
 	if (error) throw new Error(inFrench(error, 'variété'));
 }
 
-// Les catégories à proposer : celles déjà utilisées dans mon catalogue, et les courantes
-export function categorySuggestions(speciesList: Species[]): string[] {
-	const used = speciesList.map((species) => species.category).filter((c) => c !== null);
-	return uniqueSorted([...used, 'Légume', 'Aromatique', 'Fleur', 'Fruit']);
+// --- Les tags (usages) ---
+
+// Tous les tags de mon catalogue, avec le nombre d'espèces qui portent chacun,
+// par ordre alphabétique : [{ tag: 'Aromatique', count: 6 }, …]
+export function tagCounts(speciesList: Species[]): { tag: string; count: number }[] {
+	const counts = new Map<string, number>();
+	for (const species of speciesList) {
+		for (const tag of species.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+	}
+	return [...counts.entries()]
+		.map(([tag, count]) => ({ tag, count }))
+		.sort((a, b) => a.tag.localeCompare(b.tag, 'fr'));
+}
+
+// Les tags à proposer quand on décrit une espèce : ceux déjà utilisés, et quelques courants
+export function tagSuggestions(speciesList: Species[]): string[] {
+	const used = speciesList.flatMap((species) => species.tags); // flatMap : les listes mises bout à bout
+	return uniqueSorted([...used, 'Aromatique', 'Comestible', 'Médicinal', 'Ornementale', 'Fruitier', 'Légume']);
+}
+
+// Renomme un tag dans tout mon catalogue (deux tags devenus identiques fusionnent)
+export async function renameTag(oldName: string, newName: string): Promise<void> {
+	const { error } = await supabase.rpc('rename_tag', { old_name: oldName, new_name: newName });
+	if (error) throw new Error(error.message);
+}
+
+// Retire un tag de toutes mes espèces
+export async function deleteTag(name: string): Promise<void> {
+	const { error } = await supabase.rpc('delete_tag', { tag_name: name });
+	if (error) throw new Error(error.message);
+}
+
+// --- Tri ---
+
+export type SpeciesSort = 'name' | 'size' | 'recent';
+
+// Une copie triée de la liste (sort modifie la liste ; on trie donc une copie, [...liste])
+export function sortSpecies(list: Species[], by: SpeciesSort): Species[] {
+	const copy = [...list];
+	if (by === 'recent') return copy.sort((a, b) => b.created_at.localeCompare(a.created_at));
+	if (by === 'size') {
+		// Les espèces sans taille vont à la fin (rang 99)
+		const rank = (s: Species) => (s.size_range ? sizeOrder.indexOf(s.size_range) : 99);
+		return copy.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'fr'));
+	}
+	return copy.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 }

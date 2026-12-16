@@ -15,7 +15,8 @@ const TABLES = [
 	'varieties',
 	'plantings',
 	'journal_entries',
-	'harvests'
+	'harvests',
+	'seeds'
 ] as const;
 
 // Lit chaque table en entier (les règles d'accès ne renvoient que mes données).

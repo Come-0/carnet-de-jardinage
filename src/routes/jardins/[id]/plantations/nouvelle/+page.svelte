@@ -5,7 +5,7 @@
 	import { resolve } from '$app/paths';
 	import type { PageProps } from './$types';
 	import { listLocations, type GardenLocation } from '#lib/data/locations.ts';
-	import { listPlantableVarieties, type Variety } from '#lib/data/catalog.ts';
+	import { listPlantableVarieties, varietyLabel, type Variety } from '#lib/data/catalog.ts';
 	import {
 		createPlanting,
 		originLabels,
@@ -13,6 +13,7 @@
 		type PlantingOrigin
 	} from '#lib/data/plantings.ts';
 	import { today } from '#lib/format.ts';
+	import { getSeed, setUsedUp, seedLabel, type Seed } from '#lib/data/seeds.ts';
 	import PlantingPlacer from '#lib/components/PlantingPlacer.svelte';
 	import type { Shape } from '#lib/plan-geometry.ts';
 
@@ -38,6 +39,11 @@
 	// La place sur le plan (facultative), relative à l'emplacement
 	let plantingShape = $state<Shape | null>(null);
 
+	// Venue de la page Graines (bouton « Semer ») : …/nouvelle?graines=<id du sachet>
+	const seedId = page.url.searchParams.get('graines');
+	let seed = $state<Seed | null>(null);
+	let seedUsedUp = $state(false); // « sachet épuisé après ce semis »
+
 	// Le nom affiché sur le plan : l'espèce, et la variété sauf si c'est « Commune »
 	const chosenVariety = $derived(varieties.find((variety) => variety.id === varietyId));
 	const plantingLabel = $derived(
@@ -52,6 +58,12 @@
 		try {
 			locations = await listLocations(gardenId);
 			varieties = await listPlantableVarieties();
+			// Un semis depuis le stock : variété et origine déjà remplies
+			if (seedId) {
+				seed = await getSeed(seedId);
+				varietyId = seed.variety_id;
+				origin = seed.sow_method === 'direct' ? 'direct_sown' : 'home_sown';
+			}
 		} catch (error) {
 			message = (error as Error).message;
 		} finally {
@@ -78,6 +90,7 @@
 				plant_count: plantCount ?? null,
 				shape: plantingShape
 			});
+			if (seed && seedUsedUp) await setUsedUp(seed.id, true);
 			// goto change de page depuis le code, comme un clic sur un lien :
 			// on ouvre directement la fiche de la plantation qu'on vient de créer.
 			await goto(resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId }));
@@ -93,6 +106,13 @@
 
 
 <h1>Nouvelle plantation</h1>
+
+{#if seed}
+	<!-- Un semis depuis le stock de graines -->
+	<p class="seed-note">
+		Semis de tes graines : <strong>{seedLabel(seed)}</strong>{seed.quantity ? ` (${seed.quantity})` : ''}.
+	</p>
+{/if}
 
 {#if loaded && varieties.length === 0}
 	<p>
@@ -111,7 +131,7 @@
 			<select bind:value={varietyId}>
 				<option value={null}>Choisir…</option>
 				{#each varieties as variety (variety.id)}
-					<option value={variety.id}>{variety.species_name} · {variety.name}</option>
+					<option value={variety.id}>{varietyLabel(variety)}</option>
 				{/each}
 			</select>
 		</label>
@@ -176,6 +196,11 @@
 			<input type="number" min="1" bind:value={plantCount} />
 		</label>
 
+		{#if seed}
+			<label>
+				<input type="checkbox" bind:checked={seedUsedUp} /> Plus de graines après ce semis (sachet épuisé)
+			</label>
+		{/if}
 		<button type="submit" disabled={busy}>Enregistrer la plantation</button>
 	</form>
 {/if}
@@ -190,6 +215,11 @@
 		padding: 0;
 		margin: 0;
 		min-width: 0; /* sinon un fieldset refuse de rétrécir sous la largeur du plan */
+	}
+	.seed-note {
+		padding: 0.5rem 0.8rem;
+		background: #e1ead9;
+		border-radius: var(--radius);
 	}
 	legend {
 		font-weight: 600;

@@ -12,7 +12,13 @@
 		type Planting,
 		type PlantingOrigin
 	} from '#lib/data/plantings.ts';
-	import { listPlantableVarieties, type Variety } from '#lib/data/catalog.ts';
+	import {
+		listPlantableVarieties,
+		varietyLabel,
+		isDangerous,
+		toxicityLabels,
+		type Variety
+	} from '#lib/data/catalog.ts';
 	import { listLocations, type GardenLocation } from '#lib/data/locations.ts';
 	import {
 		listJournal,
@@ -269,10 +275,20 @@
 	<h1>
 		<!-- Le nom mène à la fiche variété, qui compare toutes ses plantations -->
 		<a href={resolve('/catalogue/[varietyId]', { varietyId: planting.variety_id })}>
-			{planting.species_name} {planting.variety_name}
+			{planting.variety_name === 'Commune'
+				? planting.species_name
+				: `${planting.species_name} ${planting.variety_name}`}
 		</a>
 	</h1>
 	<p>{statusLabels[planting.status]}</p>
+
+	<!-- La zone de danger de la variété, si elle est toxique ou irritante -->
+	{#if isDangerous(planting.variety_toxicity)}
+		<aside class="danger" role="note">
+			<strong>⚠ {toxicityLabels[planting.variety_toxicity!]}</strong>
+			{#if planting.variety_toxicity_notes}<p>{planting.variety_toxicity_notes}</p>{/if}
+		</aside>
+	{/if}
 
 	<h2>Conditions de départ</h2>
 	{#if editingConditions}
@@ -281,7 +297,7 @@
 				Variété
 				<select bind:value={condVarietyId}>
 					{#each varietyOptions as variety (variety.id)}
-						<option value={variety.id}>{variety.species_name} · {variety.name}</option>
+						<option value={variety.id}>{varietyLabel(variety)}</option>
 					{/each}
 				</select>
 			</label>

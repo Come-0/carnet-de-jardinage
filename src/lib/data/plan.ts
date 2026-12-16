@@ -6,6 +6,8 @@ import { toAbsolute, type Shape, type Point } from '#lib/plan-geometry.ts';
 import type { Exposure } from './zones.ts';
 import type { LocationKind } from './locations.ts';
 import type { PlantingStatus } from './plantings.ts';
+import type { Toxicity } from './catalog.ts';
+import { photoUrls } from './photos.ts';
 
 export type PlanZone = {
 	id: string;
@@ -22,6 +24,7 @@ export type PlanLocation = {
 	is_mobile: boolean;
 	width_cm: number | null; // dimensions déclarées (08_ameliorations.sql), facultatives
 	length_cm: number | null;
+	covers_garden: boolean; // la pleine terre de tout le jardin : pas de forme, c'est le terrain
 	shape: Shape | null;
 };
 
@@ -30,6 +33,7 @@ export type PlanPlanting = {
 	location_id: string;
 	status: PlantingStatus; // seulement 'planned' ou 'active' ici
 	label: string; // ex. « Tomate Cœur de bœuf »
+	toxicity: Toxicity | null; // celle de sa variété, pour avertir
 	shape: Shape | null; // relative à l'emplacement ; null = tout l'emplacement
 };
 
@@ -41,6 +45,7 @@ export type GardenPlanData = {
 	zones: PlanZone[];
 	locations: PlanLocation[];
 	plantings: PlanPlanting[];
+	photos: Record<string, string>; // la dernière photo de chaque plantation : id → adresse
 };
 
 // Le nom affiché d'une plantation : l'espèce, puis la variété sauf si c'est « Commune »
@@ -63,12 +68,12 @@ export async function loadPlan(gardenId: string): Promise<GardenPlanData> {
 		supabase.from('zones').select('id, name, exposure, shape').eq('garden_id', gardenId).order('name'),
 		supabase
 			.from('locations')
-			.select('id, name, kind, zone_id, is_mobile, width_cm, length_cm, shape')
+			.select('id, name, kind, zone_id, is_mobile, width_cm, length_cm, covers_garden, shape')
 			.eq('garden_id', gardenId)
 			.order('name'),
 		supabase
 			.from('plantings')
-			.select('id, location_id, status, shape, variety:varieties(name, species:species(name))')
+			.select('id, location_id, status, shape, variety:varieties(name, toxicity, species:species(name))')
 			.eq('garden_id', gardenId)
 			.in('status', ['planned', 'active'])
 	]);
@@ -91,9 +96,37 @@ export async function loadPlan(gardenId: string): Promise<GardenPlanData> {
 			location_id: row.location_id,
 			status: row.status,
 			label: plantingLabel(row),
+			toxicity: row.variety?.toxicity ?? null,
 			shape: row.shape
-		}))
+		})),
+		photos: await latestPhotos(plantings.data.map((row) => row.id))
 	};
+}
+
+// La dernière photo du journal de chaque plantation : { id de la plantation → adresse }.
+// Les entrées sont lues de la plus récente à la plus ancienne : la première
+// rencontrée pour une plantation est donc sa dernière photo.
+async function latestPhotos(plantingIds: string[]): Promise<Record<string, string>> {
+	if (plantingIds.length === 0) return {};
+	const { data, error } = await supabase
+		.from('journal_entries')
+		.select('planting_id, photo_path')
+		.in('planting_id', plantingIds)
+		.not('photo_path', 'is', null)
+		.order('entry_on', { ascending: false })
+		.order('created_at', { ascending: false });
+	if (error) return {}; // sans photos, le plan s'affiche quand même
+	const pathOf: Record<string, string> = {};
+	for (const row of data) {
+		if (!pathOf[row.planting_id]) pathOf[row.planting_id] = row.photo_path;
+	}
+	// Les adresses signées, en une seule demande
+	const urls = await photoUrls(Object.values(pathOf));
+	const result: Record<string, string> = {};
+	for (const [plantingId, path] of Object.entries(pathOf)) {
+		if (urls[path]) result[plantingId] = urls[path];
+	}
+	return result;
 }
 
 // Enregistre les dimensions du jardin
@@ -138,11 +171,29 @@ export function isIndoor(location: PlanLocation, zones: PlanZone[]): boolean {
 	return zone?.exposure === 'indoor';
 }
 
+// Le repère du sol du jardin : ses plantations sont placées depuis le coin du jardin (0, 0)
+export const GARDEN_ORIGIN: Shape = { type: 'rect', x: 0, y: 0, w: 0, h: 0 };
+
+// La forme qui sert de repère aux plantations d'un emplacement : la sienne,
+// ou le coin du jardin pour la pleine terre de tout le jardin (null : pas sur le plan)
+export function referenceShape(location: PlanLocation): Shape | null {
+	return location.covers_garden ? GARDEN_ORIGIN : location.shape;
+}
+
+// La pleine terre de tout le jardin, s'il y en a une
+export function gardenGround(locations: PlanLocation[]): PlanLocation | undefined {
+	return locations.find((location) => location.covers_garden);
+}
+
 // La forme d'une plantation sur le plan, en position absolue :
 // sa propre forme si elle en a une, sinon tout son emplacement.
-// null si son emplacement n'est pas (ou plus) sur le plan.
+// null si son emplacement n'est pas (ou plus) sur le plan, ou si c'est le sol
+// du jardin sans place précise (on ne colorie pas tout le jardin).
 export function plantingShapeOnPlan(planting: PlanPlanting, locations: PlanLocation[]): Shape | null {
 	const location = locations.find((location) => location.id === planting.location_id);
-	if (!location?.shape) return null;
-	return planting.shape ? toAbsolute(planting.shape, location.shape) : location.shape;
+	if (!location) return null;
+	const reference = referenceShape(location);
+	if (!reference) return null;
+	if (planting.shape) return toAbsolute(planting.shape, reference);
+	return location.covers_garden ? null : location.shape;
 }

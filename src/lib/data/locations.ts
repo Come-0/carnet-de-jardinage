@@ -23,14 +23,16 @@ export type GardenLocation = {
 	is_mobile: boolean; // un pot qu'on peut déplacer
 	width_cm: number | null; // dimensions facultatives (pot rond : le diamètre dans width_cm)
 	length_cm: number | null;
+	covers_garden: boolean; // la pleine terre de tout le jardin (09_catalogue_graines.sql)
 };
 
-// Ce qu'on fournit pour créer ou modifier un emplacement : tout, sauf l'id.
-// `Omit<GardenLocation, 'id'>` : le type GardenLocation, moins le champ id.
-export type NewLocation = Omit<GardenLocation, 'id'>;
+// Ce qu'on fournit pour créer ou modifier un emplacement : tout, sauf l'id et
+// covers_garden, qui se change avec makeGardenGround / clearGardenGround.
+// `Omit<GardenLocation, 'id' | …>` : le type GardenLocation, moins ces champs.
+export type NewLocation = Omit<GardenLocation, 'id' | 'covers_garden'>;
 
 // Les colonnes lues pour un emplacement, partagées par les fonctions ci-dessous
-const COLUMNS = 'id, name, kind, zone_id, substrate, is_mobile, width_cm, length_cm';
+const COLUMNS = 'id, name, kind, zone_id, substrate, is_mobile, width_cm, length_cm, covers_garden';
 
 // Les dimensions en texte : « 120 × 80 cm », « Ø 40 cm » (pot rond), ou ''
 export function sizeText(location: { kind: LocationKind; width_cm: number | null; length_cm: number | null }): string {
@@ -64,6 +66,20 @@ export async function createLocation(gardenId: string, fields: NewLocation): Pro
 // Modifie un emplacement
 export async function updateLocation(id: string, fields: NewLocation): Promise<void> {
 	const { error } = await supabase.from('locations').update(fields).eq('id', id);
+	if (error) throw new Error(error.message);
+}
+
+// Fait de cet emplacement la pleine terre de tout le jardin : sur le plan, il
+// couvre tout ce qui n'est ni bac ni pot. Ses plantations gardent leur place
+// (la fonction SQL recalcule leurs positions).
+export async function makeGardenGround(id: string): Promise<void> {
+	const { error } = await supabase.rpc('make_garden_ground', { target_location: id });
+	if (error) throw new Error(error.message);
+}
+
+// Redevient un emplacement ordinaire (à placer sur le plan)
+export async function clearGardenGround(id: string): Promise<void> {
+	const { error } = await supabase.from('locations').update({ covers_garden: false }).eq('id', id);
 	if (error) throw new Error(error.message);
 }
 

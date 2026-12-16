@@ -1,4 +1,8 @@
-<!-- Mon catalogue : les espèces et les variétés que je cultive -->
+<!--
+	Mon catalogue : les espèces et les variétés que je cultive.
+	En haut, des bulles pour filtrer par usage et un menu pour trier ; puis la
+	liste ; puis les formulaires d'ajout, et la gestion des usages (tags).
+-->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { session } from '#lib/session.svelte.ts';
@@ -7,32 +11,69 @@
 		createSpecies,
 		updateSpecies,
 		createVariety,
-		categorySuggestions,
-		type Species
+		tagCounts,
+		tagSuggestions,
+		renameTag,
+		deleteTag,
+		sortSpecies,
+		isDangerous,
+		sizeLabels,
+		sunNeedLabels,
+		toxicityLabels,
+		type Species,
+		type SpeciesFields,
+		type SpeciesSort,
+		type VarietyFields
 	} from '#lib/data/catalog.ts';
+	import { capitalizeFirst } from '#lib/format.ts';
+	import SpeciesForm from '#lib/components/SpeciesForm.svelte';
+	import VarietyForm from '#lib/components/VarietyForm.svelte';
 
 	let speciesList = $state<Species[]>([]);
 	let message = $state('');
 
-	// Les catégories proposées dans la liste : recalculées quand le catalogue change
-	const categories = $derived(categorySuggestions(speciesList));
+	// --- Filtres et tri ---
+	let selectedTags = $state<string[]>([]); // les usages cochés (une espèce doit les avoir tous)
+	let onlyPerennial = $state(false);
+	let sortBy = $state<SpeciesSort>('name');
 
-	// --- Formulaire « nouvelle espèce » ---
-	let speciesName = $state('');
-	let speciesCategory = $state('');
-	let speciesBusy = $state(false);
+	const tags = $derived(tagCounts(speciesList));
+	const suggestions = $derived(tagSuggestions(speciesList));
+	const perennialCount = $derived(speciesList.filter((s) => s.perennial).length);
+	// Les espèces affichées : filtrées, puis triées. `.every` : « toutes » les conditions
+	const shown = $derived(
+		sortSpecies(
+			speciesList.filter(
+				(s) => selectedTags.every((tag) => s.tags.includes(tag)) && (!onlyPerennial || s.perennial)
+			),
+			sortBy
+		)
+	);
 
-	// --- Modification d'une espèce ---
+	function toggleTag(tag: string) {
+		selectedTags = selectedTags.includes(tag)
+			? selectedTags.filter((t) => t !== tag)
+			: [...selectedTags, tag];
+	}
+
+	function clearFilters() {
+		selectedTags = [];
+		onlyPerennial = false;
+	}
+
+	// Une espèce dont on ne connaît pas encore la variété (seulement « Commune »)
+	function withoutVariety(species: Species): boolean {
+		return species.varieties.every((variety) => variety.name === 'Commune');
+	}
+
+	// --- Modification d'une espèce, choix de l'espèce d'une nouvelle variété ---
 	let editingSpeciesId = $state<string | null>(null);
-	let editName = $state('');
-	let editCategory = $state('');
-
-	// --- Formulaire « nouvelle variété » ---
 	let varietySpeciesId = $state<string | null>(null);
-	let varietyName = $state('');
-	let varietyNotes = $state('');
-	let varietyLink = $state('');
-	let varietyBusy = $state(false);
+
+	// --- Gestion des usages ---
+	let renaming = $state<string | null>(null); // le tag en cours de renommage
+	let renameValue = $state('');
+	let confirmDelete = $state<string | null>(null); // le tag dont on confirme la suppression
 
 	async function load() {
 		// Le layout n'affiche cette page qu'une fois connecté, donc session.user existe.
@@ -45,67 +86,72 @@
 		}
 	}
 
-	async function handleCreateSpecies(event: SubmitEvent) {
-		event.preventDefault();
-		speciesBusy = true;
+	async function handleCreateSpecies(fields: SpeciesFields) {
 		message = '';
 		try {
-			await createSpecies(speciesName, speciesCategory);
+			const id = await createSpecies(fields);
 			await load();
-			message = `${speciesName} a été ajoutée au catalogue.`;
-			speciesName = '';
-			speciesCategory = '';
+			// La nouvelle espèce est choisie d'office dans « Nouvelle variété »
+			varietySpeciesId = id;
+			message = `${capitalizeFirst(fields.name)} a été ajoutée. Si tu connais sa variété, ajoute-la plus bas.`;
 		} catch (error) {
 			message = (error as Error).message;
-		} finally {
-			speciesBusy = false;
+			throw error; // le formulaire garde ce qui a été tapé
 		}
 	}
 
-	function startEditingSpecies(species: Species) {
-		editingSpeciesId = species.id;
-		editName = species.name;
-		editCategory = species.category ?? '';
-	}
-
-	async function handleUpdateSpecies(event: SubmitEvent) {
-		event.preventDefault();
-		if (!editingSpeciesId) return;
+	async function handleUpdateSpecies(id: string, fields: SpeciesFields) {
 		message = '';
 		try {
-			await updateSpecies(editingSpeciesId, editName, editCategory);
+			await updateSpecies(id, fields);
 			await load();
 			editingSpeciesId = null;
-			message = `${editName} a été modifiée.`;
+			message = `${capitalizeFirst(fields.name)} a été modifiée.`;
+		} catch (error) {
+			message = (error as Error).message;
+			throw error;
+		}
+	}
+
+	async function handleCreateVariety(fields: VarietyFields) {
+		message = '';
+		if (!varietySpeciesId) {
+			message = 'Choisis une espèce.';
+			throw new Error(message);
+		}
+		try {
+			await createVariety(varietySpeciesId, fields);
+			await load();
+			message = `${capitalizeFirst(fields.name)} a été ajoutée.`;
+		} catch (error) {
+			message = (error as Error).message;
+			throw error;
+		}
+	}
+
+	async function handleRename(event: SubmitEvent) {
+		event.preventDefault();
+		if (!renaming || !renameValue.trim()) return;
+		try {
+			await renameTag(renaming, renameValue);
+			selectedTags = [];
+			renaming = null;
+			await load();
+			message = 'Usage renommé.';
 		} catch (error) {
 			message = (error as Error).message;
 		}
 	}
 
-	async function handleCreateVariety(event: SubmitEvent) {
-		event.preventDefault();
-		if (!varietySpeciesId) {
-			message = 'Choisis une espèce.';
-			return;
-		}
-		varietyBusy = true;
-		message = '';
+	async function handleDeleteTag(tag: string) {
 		try {
-			await createVariety(varietySpeciesId, {
-				name: varietyName,
-				notes: varietyNotes || null,
-				link: varietyLink || null
-			});
+			await deleteTag(tag);
+			selectedTags = selectedTags.filter((t) => t !== tag);
+			confirmDelete = null;
 			await load();
-			message = `${varietyName} a été ajoutée.`;
-			// On garde l'espèce choisie : pratique pour ajouter plusieurs variétés d'affilée
-			varietyName = '';
-			varietyNotes = '';
-			varietyLink = '';
+			message = `« ${tag} » a été retiré de toutes les espèces.`;
 		} catch (error) {
 			message = (error as Error).message;
-		} finally {
-			varietyBusy = false;
 		}
 	}
 
@@ -114,107 +160,162 @@
 
 <h1>Mon catalogue</h1>
 <p>
-	Les espèces et variétés que tu cultives. Le catalogue est attaché à ton compte, pas à un jardin.
-	Chaque nouvelle espèce reçoit une variété « Commune », à choisir quand tu ne connais pas la
-	variété ; elle disparaît dès que tu ajoutes une vraie variété, si aucune plantation ne l'utilise.
+	Les espèces et variétés que tu cultives, attachées à ton compte. Une espèce dont tu ne connais pas
+	la variété garde la variété « Commune ».
 </p>
 
-<!-- La liste des catégories, partagée par les deux formulaires d'espèce -->
-<datalist id="categories">
-	{#each categories as value (value)}
-		<option {value}></option>
-	{/each}
-</datalist>
-
-{#each speciesList as species (species.id)}
-	{#if editingSpeciesId === species.id}
-		<h2>{species.name}</h2>
-		<form onsubmit={handleUpdateSpecies}>
-			<label>
-				Nom
-				<input type="text" bind:value={editName} required />
-			</label>
-			<label>
-				Catégorie
-				<input type="text" bind:value={editCategory} list="categories" placeholder="choisir ou écrire" />
-			</label>
-			<div class="buttons">
-				<button type="submit">Enregistrer</button>
-				<button type="button" class="secondary" onclick={() => (editingSpeciesId = null)}>Annuler</button>
-			</div>
-		</form>
-	{:else}
-		<div class="species-title">
-			<h2>
-				{species.name}
-				{#if species.category}<small>({species.category})</small>{/if}
-			</h2>
-			<button type="button" class="secondary small" onclick={() => startEditingSpecies(species)}>
-				Modifier
-			</button>
-		</div>
-	{/if}
-	<ul>
-		{#each species.varieties as variety (variety.id)}
-			<li>
-				<!-- Chaque variété mène à sa fiche, qui compare toutes ses plantations -->
-				<a href={resolve('/catalogue/[varietyId]', { varietyId: variety.id })}>{variety.name}</a>
-				{#if variety.notes}: {variety.notes}{/if}
-				{#if variety.link}
-					<!-- target="_blank" ouvre le site dans un nouvel onglet -->
-					· <a href={variety.link} target="_blank" rel="noreferrer">conseils ↗</a>
-				{/if}
-			</li>
-		{:else}
-			<li>Aucune variété pour l'instant.</li>
+<!-- Filtres : un toucher coche ou décoche un usage -->
+{#if speciesList.length > 0}
+	<div class="pills" role="group" aria-label="Filtrer par usage">
+		<button
+			type="button"
+			class="pill"
+			class:active={selectedTags.length === 0 && !onlyPerennial}
+			onclick={clearFilters}>Tout ({speciesList.length})</button
+		>
+		{#each tags as { tag, count } (tag)}
+			<button
+				type="button"
+				class="pill"
+				class:active={selectedTags.includes(tag)}
+				aria-pressed={selectedTags.includes(tag)}
+				onclick={() => toggleTag(tag)}>{tag} ({count})</button
+			>
 		{/each}
-	</ul>
+		{#if perennialCount > 0}
+			<button
+				type="button"
+				class="pill"
+				class:active={onlyPerennial}
+				aria-pressed={onlyPerennial}
+				onclick={() => (onlyPerennial = !onlyPerennial)}>Vivaces ({perennialCount})</button
+			>
+		{/if}
+	</div>
+	<div class="toolbar">
+		<span class="count">{shown.length} espèce{shown.length > 1 ? 's' : ''}</span>
+		<label class="sort">
+			Trier par
+			<select bind:value={sortBy}>
+				<option value="name">nom</option>
+				<option value="size">taille</option>
+				<option value="recent">ajout récent</option>
+			</select>
+		</label>
+	</div>
+{/if}
+
+{#each shown as species (species.id)}
+	<section class="species">
+		{#if editingSpeciesId === species.id}
+			<SpeciesForm
+				{species}
+				tagSuggestions={suggestions}
+				submitLabel="Enregistrer"
+				onsave={(fields) => handleUpdateSpecies(species.id, fields)}
+				oncancel={() => (editingSpeciesId = null)}
+			/>
+		{:else}
+			<div class="species-title">
+				<h2>{species.name}</h2>
+				<button type="button" class="secondary small" onclick={() => (editingSpeciesId = species.id)}>
+					Modifier
+				</button>
+			</div>
+			<p class="facts">
+				{#if species.size_range}<span class="fact">{sizeLabels[species.size_range]}</span>{/if}
+				{#if species.perennial}<span class="fact">vivace</span>{/if}
+				{#each species.tags as tag (tag)}<span class="tag">{tag}</span>{/each}
+			</p>
+		{/if}
+		<ul>
+			{#each species.varieties as variety (variety.id)}
+				<li>
+					<!-- Chaque variété mène à sa fiche, qui compare toutes ses plantations -->
+					<a href={resolve('/catalogue/[varietyId]', { varietyId: variety.id })}>
+						{variety.name === 'Commune' ? 'Commune (variété non précisée)' : variety.name}
+					</a>
+					{#if isDangerous(variety.toxicity)}
+						<span class="danger-tag">⚠ {toxicityLabels[variety.toxicity!]}</span>
+					{/if}
+					{#if variety.exposure}· {sunNeedLabels[variety.exposure]}{/if}
+					{#if variety.notes}· {variety.notes}{/if}
+					{#if variety.link}
+						· <a href={variety.link} target="_blank" rel="noreferrer">conseils ↗</a>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	</section>
 {:else}
-	<p>Ton catalogue est vide : commence par ajouter une espèce, par exemple « Tomate ».</p>
+	{#if speciesList.length === 0}
+		<p>Ton catalogue est vide : commence par ajouter une espèce, par exemple « Tomate ».</p>
+	{:else}
+		<p>Aucune espèce ne porte tous ces usages.</p>
+	{/if}
 {/each}
 
 <h2>Nouvelle espèce</h2>
-<form onsubmit={handleCreateSpecies}>
-	<label>
-		Nom
-		<input type="text" bind:value={speciesName} required />
-	</label>
-	<label>
-		Catégorie
-		<!-- list="categories" : le navigateur propose les catégories déjà utilisées -->
-		<input type="text" bind:value={speciesCategory} list="categories" placeholder="choisir ou écrire" />
-	</label>
-	<button type="submit" disabled={speciesBusy}>Ajouter l'espèce</button>
-</form>
+<SpeciesForm tagSuggestions={suggestions} submitLabel="Ajouter l'espèce" onsave={handleCreateSpecies} />
 
 <!-- On ne peut ajouter une variété que s'il existe au moins une espèce -->
 {#if speciesList.length > 0}
 	<h2>Nouvelle variété</h2>
-	<form onsubmit={handleCreateVariety}>
+	<VarietyForm submitLabel="Ajouter la variété" onsave={handleCreateVariety}>
+		<!-- Ce <label> est le `children` du formulaire : il s'affiche en haut -->
 		<label>
 			Espèce
 			<select bind:value={varietySpeciesId}>
 				<option value={null}>Choisir…</option>
 				{#each speciesList as species (species.id)}
-					<option value={species.id}>{species.name}</option>
+					<!-- Les espèces dont on ne connaît pas encore la variété sont signalées -->
+					<option value={species.id}>{species.name}{withoutVariety(species) ? ' · sans variété' : ''}</option>
 				{/each}
 			</select>
 		</label>
-		<label>
-			Variété
-			<input type="text" bind:value={varietyName} required />
-		</label>
-		<label>
-			Notes
-			<input type="text" bind:value={varietyNotes} placeholder="précoce, résistante au mildiou…" />
-		</label>
-		<label>
-			Lien vers des conseils de culture (facultatif)
-			<!-- type="url" : le navigateur vérifie que c'est une adresse web complète -->
-			<input type="url" bind:value={varietyLink} placeholder="https://…" />
-		</label>
-		<button type="submit" disabled={varietyBusy}>Ajouter la variété</button>
-	</form>
+	</VarietyForm>
+
+	<details class="manage">
+		<summary>Gérer les usages ({tags.length})</summary>
+		<p class="hint">
+			Renommer un usage le change dans toutes les espèces ; deux usages renommés pareil n'en font plus
+			qu'un.
+		</p>
+		<ul class="items">
+			{#each tags as { tag, count } (tag)}
+				<li>
+					{#if renaming === tag}
+						<form onsubmit={handleRename} class="inline-form">
+							<input type="text" bind:value={renameValue} aria-label="Nouveau nom" required />
+							<button type="submit" class="small">Renommer</button>
+							<button type="button" class="secondary small" onclick={() => (renaming = null)}>Annuler</button>
+						</form>
+					{:else}
+						<span>{tag} <small>({count})</small></span>
+						<span class="row-buttons">
+							<button
+								type="button"
+								class="secondary small"
+								onclick={() => {
+									renaming = tag;
+									renameValue = tag;
+								}}>Renommer</button
+							>
+							{#if confirmDelete === tag}
+								<button type="button" class="small danger-button" onclick={() => handleDeleteTag(tag)}>
+									Confirmer
+								</button>
+							{:else}
+								<button type="button" class="secondary small" onclick={() => (confirmDelete = tag)}>
+									Supprimer
+								</button>
+							{/if}
+						</span>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	</details>
 {/if}
 
 {#if message}
@@ -222,17 +323,110 @@
 {/if}
 
 <style>
-	/* Le nom de l'espèce à gauche, le bouton Modifier à droite */
+	.toolbar {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.5rem;
+		margin: 0.6rem 0;
+	}
+	.count {
+		color: var(--muted);
+	}
+	.sort {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-weight: normal;
+	}
+	.sort select {
+		width: auto;
+	}
+
+	.species {
+		padding: 0.4rem 0 0.2rem;
+		border-bottom: 1px solid var(--border);
+	}
 	.species-title {
 		display: flex;
 		align-items: baseline;
 		justify-content: space-between;
 		gap: 0.5rem;
-		flex-wrap: wrap;
 	}
-	.buttons {
+	.species-title h2 {
+		margin: 0.4rem 0 0.2rem;
+		font-size: 1.3rem;
+	}
+	.species ul {
+		margin: 0.2rem 0 0.5rem;
+	}
+	.facts {
 		display: flex;
-		gap: 0.5rem;
 		flex-wrap: wrap;
+		gap: 0.3rem;
+		margin: 0;
+	}
+	.fact,
+	.tag {
+		font-size: 0.8rem;
+		padding: 0.05rem 0.5rem;
+		border-radius: 999px;
+	}
+	.fact {
+		background: #ece6d6;
+		color: var(--ink);
+	}
+	.tag {
+		background: #e1ead9;
+		color: var(--accent);
+	}
+	.danger-tag {
+		font-size: 0.8rem;
+		font-weight: 700;
+		color: #a32a14;
+	}
+
+	.manage {
+		margin: 1.5rem 0;
+	}
+	.manage summary {
+		cursor: pointer;
+		font-weight: 600;
+		min-height: 44px;
+		display: flex;
+		align-items: center;
+	}
+	.hint {
+		color: var(--muted);
+		font-size: 0.9rem;
+	}
+	.items {
+		list-style: none;
+		padding: 0;
+	}
+	.items li {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		padding: 0.3rem 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.row-buttons,
+	.inline-form {
+		display: flex;
+		gap: 0.4rem;
+		align-items: center;
+	}
+	/* Un formulaire en ligne : pas d'encadré comme les grands formulaires */
+	.inline-form {
+		padding: 0;
+		border: none;
+		background: none;
+		flex: 1;
+	}
+	.danger-button {
+		background: #a32a14;
 	}
 </style>

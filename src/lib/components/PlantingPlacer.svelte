@@ -4,13 +4,21 @@
 	- Toucher l'endroit où l'on a planté : un rond de 20 cm (un pied).
 	- Glisser : un rectangle ou une bande (un rang de semis, une partie du bac).
 	- Ne rien toucher : la plantation occupe tout son emplacement.
-	- Toucher un autre emplacement le choisit (sauf si allowLocationChange est false).
+	- Toucher un autre emplacement le choisit (sauf si allowLocationChange est false) ;
+	  toucher le terrain nu choisit la pleine terre de tout le jardin, s'il y en a une.
 	La vue zoome sur l'emplacement choisi ; « Tout voir » montre le jardin entier.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import GardenPlan from './GardenPlan.svelte';
-	import { loadPlan, isIndoor, type GardenPlanData, type PlanPlanting } from '#lib/data/plan.ts';
+	import {
+		loadPlan,
+		isIndoor,
+		gardenGround,
+		referenceShape,
+		type GardenPlanData,
+		type PlanPlanting
+	} from '#lib/data/plan.ts';
 	import type { PlantingStatus } from '#lib/data/plantings.ts';
 	import { bounds, center, clampRect, contains, toRelative, type Shape } from '#lib/plan-geometry.ts';
 
@@ -57,6 +65,15 @@
 	const placedLocations = $derived(
 		plan ? plan.locations.filter((l) => l.shape && !isIndoor(l, plan!.zones)) : []
 	);
+	// La pleine terre de tout le jardin, s'il y en a une
+	const ground = $derived(plan ? gardenGround(plan.locations) : undefined);
+
+	// Le point est-il dans le jardin (dans son contour, ou dans le cadre) ?
+	function insideGarden(point: { x: number; y: number }): boolean {
+		if (!plan) return false;
+		if (plan.outline) return contains({ type: 'polygon', points: plan.outline }, point);
+		return point.x >= 0 && point.y >= 0 && point.x <= plan.width! && point.y <= plan.length!;
+	}
 
 	// La plantation à placer, ajoutée aux autres pour être dessinée avec elles
 	const current = $derived<PlanPlanting>({
@@ -64,6 +81,7 @@
 		location_id: locationId ?? '',
 		status,
 		label: label || 'Nouvelle plantation',
+		toxicity: null,
 		shape
 	});
 	const plantings = $derived(
@@ -75,11 +93,15 @@
 		message = '';
 		const middle = center(drawn);
 		// L'emplacement visé : l'actuel s'il contient le geste, sinon celui qui le contient
+		// L'emplacement visé : l'actuel s'il contient le geste, sinon le bac ou le pot
+		// qui le contient, sinon le terrain nu (la pleine terre de tout le jardin)
 		const target =
 			location?.shape && contains(location.shape, middle)
 				? location
-				: placedLocations.find((l) => contains(l.shape!, middle));
-		if (!target?.shape) {
+				: (placedLocations.find((l) => contains(l.shape!, middle)) ??
+					(ground && insideGarden(middle) ? ground : undefined));
+		const reference = target ? referenceShape(target) : null;
+		if (!target || !reference) {
 			message = 'Touche un emplacement : un bac, un pot, de la pleine terre…';
 			return;
 		}
@@ -90,10 +112,13 @@
 			}
 			locationId = target.id; // la page voit le changement (bind:locationId)
 		}
-		// Un rectangle qui déborde est rogné au bord de l'emplacement
-		const fitted = drawn.type === 'rect' ? clampRect(drawn, bounds(target.shape)) : drawn;
+		// Un rectangle qui déborde est rogné au bord de l'emplacement (ou du jardin)
+		const limits = target.shape
+			? bounds(target.shape)
+			: ({ type: 'rect', x: 0, y: 0, w: plan!.width!, h: plan!.length! } as const);
+		const fitted = drawn.type === 'rect' ? clampRect(drawn, limits) : drawn;
 		if (!fitted) return;
-		shape = toRelative(fitted, target.shape);
+		shape = toRelative(fitted, reference);
 		onchange?.(shape);
 	}
 
@@ -114,6 +139,8 @@
 	<p class="hint">
 		{#if !location}
 			Touche, sur le plan, l'emplacement où tu as planté.
+		{:else if location.covers_garden}
+			Touche l'endroit où tu as planté, ou glisse pour tracer un rang.
 		{:else if !location.shape}
 			« {location.name} » n'est pas encore sur le plan : place-le depuis la
 			<a href={resolve('/jardins/[id]/plan', { id: gardenId })}>page du plan</a>.

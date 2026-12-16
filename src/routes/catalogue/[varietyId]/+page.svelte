@@ -6,7 +6,16 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import type { PageProps } from './$types';
-	import { getVariety, updateVariety, type Variety } from '#lib/data/catalog.ts';
+	import {
+		getVariety,
+		updateVariety,
+		isDangerous,
+		sunNeedLabels,
+		toxicityLabels,
+		type Variety,
+		type VarietyFields
+	} from '#lib/data/catalog.ts';
+	import VarietyForm from '#lib/components/VarietyForm.svelte';
 	import {
 		listVarietyPlantings,
 		statusLabels,
@@ -27,32 +36,18 @@
 
 	// --- Modification de la variété ---
 	let editing = $state(false);
-	let editName = $state('');
-	let editNotes = $state('');
-	let editLink = $state('');
 
-	function startEditing() {
-		if (!variety) return;
-		editName = variety.name;
-		editNotes = variety.notes ?? '';
-		editLink = variety.link ?? '';
-		editing = true;
-	}
-
-	async function handleSave(event: SubmitEvent) {
-		event.preventDefault();
+	// Donnée au formulaire (onsave), qui l'appelle à l'envoi
+	async function handleSave(fields: VarietyFields) {
 		message = '';
 		try {
-			await updateVariety(varietyId, {
-				name: editName,
-				notes: editNotes || null,
-				link: editLink || null
-			});
+			await updateVariety(varietyId, fields);
 			variety = await getVariety(varietyId);
 			editing = false;
 			message = 'Variété modifiée.';
 		} catch (error) {
 			message = (error as Error).message;
+			throw error; // le formulaire garde ce qui a été tapé
 		}
 	}
 
@@ -97,37 +92,33 @@
 <p><a class="pill" href={resolve('/catalogue')}>← Mon catalogue</a></p>
 
 {#if variety}
-	<h1>{variety.species_name} {variety.name}</h1>
+	<h1>{variety.species_name} {variety.name === 'Commune' ? '' : variety.name}</h1>
+
+	<!-- La zone de danger, en tête de fiche, si la plante est toxique ou irritante -->
+	{#if isDangerous(variety.toxicity)}
+		<aside class="danger" role="note">
+			<strong>⚠ {toxicityLabels[variety.toxicity!]}</strong>
+			{#if variety.toxicity_notes}<p>{variety.toxicity_notes}</p>{/if}
+		</aside>
+	{/if}
+
 	{#if editing}
-		<form onsubmit={handleSave}>
-			<label>
-				Nom de la variété
-				<input type="text" bind:value={editName} required />
-			</label>
-			<label>
-				Notes
-				<input type="text" bind:value={editNotes} />
-			</label>
-			<label>
-				Lien vers des conseils de culture
-				<input type="url" bind:value={editLink} placeholder="https://…" />
-			</label>
-			<div class="buttons">
-				<button type="submit">Enregistrer</button>
-				<button type="button" class="secondary" onclick={() => (editing = false)}>Annuler</button>
-			</div>
-		</form>
+		<VarietyForm {variety} submitLabel="Enregistrer" onsave={handleSave} oncancel={() => (editing = false)} />
 	{:else}
-		{#if variety.notes}
-			<p>{variety.notes}</p>
-		{/if}
+		<ul class="facts">
+			{#if variety.name === 'Commune'}<li>Variété non précisée</li>{/if}
+			{#if variety.exposure}<li>Exposition : {sunNeedLabels[variety.exposure]}</li>{/if}
+			{#if variety.toxicity === 'none'}<li>Non toxique</li>{/if}
+			{#if variety.toxicity === null}<li>Toxicité : non renseignée</li>{/if}
+			{#if variety.notes}<li>{variety.notes}</li>{/if}
+		</ul>
 		<div class="buttons">
 			{#if variety.link}
 				<a class="pill" href={variety.link} target="_blank" rel="noreferrer">
 					Conseils de culture · {siteName(variety.link)} ↗
 				</a>
 			{/if}
-			<button type="button" class="secondary small" onclick={startEditing}>Modifier</button>
+			<button type="button" class="secondary small" onclick={() => (editing = true)}>Modifier</button>
 		</div>
 	{/if}
 

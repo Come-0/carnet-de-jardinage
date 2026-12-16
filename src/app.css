@@ -294,3 +294,16 @@ header button {
 	margin: 0.5rem 0;
 	border-radius: var(--radius);
 }
+
+/* La zone de danger (plante toxique) : bordure et fond rouges, impossible à rater */
+.danger {
+	margin: 0.75rem 0;
+	padding: 0.75rem 1rem;
+	border: 2px solid #a32a14;
+	border-radius: var(--radius);
+	background: #fbe9e5;
+	color: #6e1c0d;
+}
+.danger p {
+	margin: 0.3rem 0 0;
+}

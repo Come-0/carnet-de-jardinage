@@ -2,26 +2,26 @@
 	Formulaire d'un emplacement : sert à le créer ET à le modifier.
 	- Sans `location` : formulaire vide, pour un nouvel emplacement.
 	- Avec `location` : prérempli, avec un bouton Annuler.
-	Le substrat propose la liste des substrats déjà utilisés (une <datalist>),
-	tout en acceptant une nouvelle valeur, qui rejoindra la liste.
+	Le substrat propose les substrats déjà utilisés (en petites bulles), tout en
+	acceptant une nouvelle valeur, qui rejoindra la liste.
+	Une pleine terre peut « couvrir tout le jardin » : c'est alors le terrain
+	lui-même sur le plan, partout où il n'y a ni bac ni pot.
 -->
 <script lang="ts">
 	import type { GardenLocation, LocationKind, NewLocation } from '#lib/data/locations.ts';
 	import type { Zone } from '#lib/data/zones.ts';
+	import SuggestInput from './SuggestInput.svelte';
 
 	type Props = {
 		location?: GardenLocation | null; // l'emplacement à modifier (rien : nouveau)
 		zones: Zone[];
 		substrates: string[]; // les substrats à proposer
 		submitLabel: string;
-		onsave: (fields: NewLocation) => Promise<void>;
+		// coversGarden : la case « pleine terre de tout le jardin » est-elle cochée ?
+		onsave: (fields: NewLocation, coversGarden: boolean) => Promise<void>;
 		oncancel?: () => void;
 	};
 	let { location = null, zones, substrates, submitLabel, onsave, oncancel }: Props = $props();
-
-	// Un identifiant unique pour la liste de suggestions : la page peut afficher
-	// plusieurs formulaires à la fois, et deux éléments ne doivent pas avoir le même id
-	const uid = $props.id();
 
 	// Les cases, préremplies avec l'emplacement à modifier (voir ZoneForm.svelte)
 	// svelte-ignore state_referenced_locally
@@ -33,6 +33,7 @@
 	let isMobile = $state(initial?.is_mobile ?? false);
 	let widthCm = $state<number | null>(initial?.width_cm ?? null);
 	let lengthCm = $state<number | null>(initial?.length_cm ?? null);
+	let coversGarden = $state(initial?.covers_garden ?? false);
 	let busy = $state(false);
 
 	// Un pot mobile déjà créé change de zone avec « Déplacer un pot » (pour garder
@@ -52,7 +53,7 @@
 				// Une case nombre vidée peut donner undefined ou 0 : on range null
 				width_cm: widthCm || null,
 				length_cm: lengthCm || null
-			});
+			}, kind === 'ground' && coversGarden);
 			if (!initial) {
 				name = '';
 				kind = 'ground';
@@ -61,6 +62,7 @@
 				isMobile = false;
 				widthCm = null;
 				lengthCm = null;
+				coversGarden = false;
 			}
 		} catch {
 			// La page a déjà affiché l'erreur : on garde ce qui a été tapé
@@ -100,33 +102,36 @@
 			</select>
 		</label>
 	{/if}
-	<label>
-		Substrat
-		<!-- list="…" relie la case à la <datalist> : le navigateur propose ses valeurs -->
-		<input type="text" bind:value={substrate} list="substrats-{uid}" placeholder="choisir ou écrire" />
-		<datalist id="substrats-{uid}">
-			{#each substrates as value (value)}
-				<option {value}></option>
-			{/each}
-		</datalist>
-	</label>
-	<!-- Dimensions facultatives, côte à côte -->
-	<fieldset>
-		<legend>Dimensions (facultatives)</legend>
-		<div class="size">
-			<label>
-				{kind === 'pot' ? 'Largeur ou diamètre' : 'Largeur'}, cm
-				<input type="number" min="1" step="any" bind:value={widthCm} />
-			</label>
-			<label>
-				Longueur, cm
-				<input type="number" min="1" step="any" bind:value={lengthCm} />
-			</label>
-		</div>
-		{#if kind === 'pot'}
-			<p class="hint">Pot rond : le diamètre seul, longueur vide.</p>
-		{/if}
-	</fieldset>
+	{#if kind === 'ground'}
+		<label>
+			<input type="checkbox" bind:checked={coversGarden} /> Pleine terre de tout le jardin (partout où il
+			n'y a ni bac ni pot)
+		</label>
+	{/if}
+	<!-- Un <div> plutôt qu'un <label> : il contient la case ET les bulles cliquables -->
+	<div class="field">
+		<span class="field-label">Substrat</span>
+		<SuggestInput bind:value={substrate} suggestions={substrates} placeholder="choisir ou écrire" label="Substrat" />
+	</div>
+	<!-- Dimensions facultatives, côte à côte (inutiles pour la pleine terre de tout le jardin) -->
+	{#if !(kind === 'ground' && coversGarden)}
+		<fieldset>
+			<legend>Dimensions (facultatives)</legend>
+			<div class="size">
+				<label>
+					{kind === 'pot' ? 'Largeur ou diamètre' : 'Largeur'}, cm
+					<input type="number" min="1" step="any" bind:value={widthCm} />
+				</label>
+				<label>
+					Longueur, cm
+					<input type="number" min="1" step="any" bind:value={lengthCm} />
+				</label>
+			</div>
+			{#if kind === 'pot'}
+				<p class="hint">Pot rond : le diamètre seul, longueur vide.</p>
+			{/if}
+		</fieldset>
+	{/if}
 	<label>
 		<input type="checkbox" bind:checked={isMobile} /> Peut être déplacé
 	</label>
@@ -146,6 +151,12 @@
 		min-width: 0;
 	}
 	legend {
+		font-weight: 600;
+		font-size: 0.95rem;
+		margin-bottom: 0.25rem;
+	}
+	.field-label {
+		display: block;
 		font-weight: 600;
 		font-size: 0.95rem;
 		margin-bottom: 0.25rem;

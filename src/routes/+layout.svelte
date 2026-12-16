@@ -42,13 +42,14 @@
 				<span>{session.user.email}</span>
 				<button onclick={signOut}>Se déconnecter</button>
 			</div>
-			<!-- Les onglets présents sur toutes les pages : l'accueil, chaque jardin, le catalogue -->
+			<!-- Les onglets présents sur toutes les pages : l'accueil, chaque jardin, les graines, le catalogue -->
 			<nav class="pills" aria-label="Navigation principale">
 				<a class="pill" class:active={homeActive} href={home}>Accueil</a>
 				{#each myGardens.list as garden (garden.id)}
 					{@const href = resolve('/jardins/[id]', { id: garden.id })}
 					<a class="pill" class:active={path.startsWith(href)} {href}>{garden.name}</a>
 				{/each}
+				<a class="pill" class:active={path.startsWith(resolve('/graines'))} href={resolve('/graines')}>Graines</a>
 				<a class="pill" class:active={path.startsWith(resolve('/catalogue'))} href={resolve('/catalogue')}>
 					Catalogue
 				</a>
