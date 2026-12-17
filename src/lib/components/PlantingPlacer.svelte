@@ -81,6 +81,7 @@
 		location_id: locationId ?? '',
 		status,
 		label: label || 'Nouvelle plantation',
+		species: label || 'Nouvelle plantation',
 		toxicity: null,
 		shape
 	});

@@ -33,7 +33,8 @@ export type PlanPlanting = {
 	id: string;
 	location_id: string;
 	status: PlantingStatus; // seulement 'planned' ou 'active' ici
-	label: string; // ex. « Tomate Cœur de bœuf »
+	label: string; // le nom complet, ex. « Tomate Cœur de bœuf »
+	species: string; // l'espèce seule, ex. « Tomate » : le nom court, de plus loin sur le plan
 	toxicity: Toxicity | null; // celle de sa variété, pour avertir
 	shape: Shape | null; // relative à l'emplacement ; null = tout l'emplacement
 };
@@ -99,6 +100,7 @@ export async function loadPlan(gardenId: string): Promise<GardenPlanData> {
 			location_id: row.location_id,
 			status: row.status,
 			label: plantingLabel(row),
+			species: row.variety?.species?.name || plantingLabel(row),
 			toxicity: row.variety?.toxicity ?? null,
 			shape: row.shape
 		})),

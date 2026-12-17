@@ -217,7 +217,8 @@
 		ids: string[]; // les plantations représentées
 		shape: Shape; // position absolue sur le plan
 		status: PlantingStatus;
-		labels: string[];
+		labels: string[]; // les noms complets (espèce et variété), un par plante
+		species: string[]; // les noms courts (l'espèce seule)
 		toxic: boolean; // au moins une plante toxique ou irritante : un petit ⚠
 		item: PlanItem; // ce qu'un toucher sélectionne
 	};
@@ -235,6 +236,7 @@
 					// .some : « au moins une » ; en vert plein si l'une est en place
 					status: whole.some((planting) => planting.status === 'active') ? 'active' : 'planned',
 					labels: whole.map((planting) => planting.label),
+					species: whole.map((planting) => planting.species),
 					toxic: whole.some((planting) => isDangerous(planting.toxicity)),
 					// Une seule plantation : on la sélectionne ; plusieurs : l'emplacement, qui les liste
 					item:
@@ -251,6 +253,7 @@
 					shape: toAbsolute(planting.shape!, location.shape!),
 					status: planting.status,
 					labels: [planting.label],
+					species: [planting.species],
 					toxic: isDangerous(planting.toxicity),
 					item: { kind: 'plantings', id: planting.id }
 				});
@@ -266,6 +269,7 @@
 					shape: toAbsolute(planting.shape!, GARDEN_ORIGIN),
 					status: planting.status,
 					labels: [planting.label],
+					species: [planting.species],
 					toxic: isDangerous(planting.toxicity),
 					item: { kind: 'plantings', id: planting.id }
 				});
@@ -385,6 +389,18 @@
 		return p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= length;
 	}
 
+	// Le niveau de détail des noms de plantes, selon le zoom. zoomFactor vaut 1 quand
+	// on voit tout le jardin, 1,5 après un appui sur +, 2,25 après deux appuis…
+	//   - tout le jardin : aucun nom de plante, seulement les zones et les emplacements ;
+	//   - un peu zoomé (dès 1,2) : le nom court, l'espèce (« Érable ») ;
+	//   - plus zoomé (dès 2) : le nom complet, espèce et variété (« Érable Acer palmatum »).
+	// En édition (placer une plante), tout est détaillé : on a besoin de savoir qui est qui.
+	type PlantDetail = 'none' | 'species' | 'full';
+	const zoomFactor = $derived(fullView.w / view.w);
+	const plantDetail = $derived<PlantDetail>(
+		editing || zoomFactor >= 2 ? 'full' : zoomFactor >= 1.2 ? 'species' : 'none'
+	);
+
 	const labels = $derived.by(() => {
 		const minSize = px(13); // en dessous, l'écriture manuscrite devient illisible
 		const candidates: Candidate[] = [];
@@ -415,11 +431,17 @@
 			const box = bounds(drawing.shape);
 			const isSelected = selected?.kind === 'plantings' && drawing.ids.includes(selected.id);
 			const priority = isSelected ? 1 : drawing.status === 'active' ? 3 : 4;
+			// Quels noms écrire à ce niveau de zoom ? La plante touchée garde toujours
+			// son nom complet ; les autres suivent plantDetail. new Set(...) retire les
+			// doublons (deux pieds de tomates dans un bac : « Tomate » une seule fois).
+			const detail: PlantDetail = isSelected ? 'full' : plantDetail;
+			if (detail === 'none') continue;
+			const names = detail === 'full' ? drawing.labels : [...new Set(drawing.species)];
 			if (drawing.shape.type === 'circle' && drawing.ids.length === 1 && drawing.shape.r < px(30)) {
 				// Un petit rond (un pied) : son nom à côté, pas dedans. À droite du point,
 				// sinon à gauche (près du bord droit de l'écran, par exemple)
 				const size = px(19);
-				const base = { key: `p-${drawing.key}`, y: drawing.shape.y + px(6), size, text: drawing.labels[0], cls: 'planting-label' };
+				const base = { key: `p-${drawing.key}`, y: drawing.shape.y + px(6), size, text: names[0], cls: 'planting-label' };
 				candidates.push({
 					priority,
 					area: box.w * box.h,
@@ -430,8 +452,8 @@
 				});
 			} else {
 				// Dans la forme : une ligne par plante, assez petit pour tenir en largeur et en hauteur
-				const longest = drawing.labels.reduce((a, b) => (b.length > a.length ? b : a), '');
-				const count = drawing.labels.length;
+				const longest = names.reduce((a, b) => (b.length > a.length ? b : a), '');
+				const count = names.length;
 				const size = Math.min(fitHand(longest, box.w * 0.92, px(19)), (box.h * 0.9) / (count * 1.1));
 				if (size < minSize) continue;
 				const middle = center(drawing.shape);
@@ -439,7 +461,7 @@
 					priority,
 					area: box.w * box.h,
 					options: [
-						drawing.labels.map((text, i) => ({
+						names.map((text, i) => ({
 							key: `p-${drawing.key}-${i}`,
 							x: middle.x,
 							y: middle.y + (i - (count - 1) / 2) * size * 1.1 + size * 0.3,
@@ -498,6 +520,16 @@
 		candidates.sort((a, b) => a.priority - b.priority || b.area - a.area);
 		const gap = px(3);
 		const placed: Box[] = [];
+		// L'échelle, en bas à droite de l'écran, est posée en HTML par-dessus le dessin :
+		// on réserve sa place comme si c'était un nom déjà posé. Le coin bas droit de
+		// l'écran, en mètres : le milieu de la vue + la moitié de la taille du cadre.
+		if (boxWidth > 0) {
+			const right = view.x + view.w / 2 + px(boxWidth / 2);
+			const bottom = view.y + view.h / 2 + px(boxHeight / 2);
+			const w = px(scaleBar.px + 24); // la barre, ses marges et le bord du cadre
+			const h = px(46);
+			placed.push({ x: right - w, y: bottom - h, w, h });
+		}
 		// Visible en entier : rien ne dépasse du bord de l'écran
 		const inView = (b: Box) =>
 			b.x >= view.x && b.x + b.w <= view.x + view.w && b.y >= view.y && b.y + b.h <= view.y + view.h;
