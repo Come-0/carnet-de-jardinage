@@ -16,6 +16,22 @@
 	--radius: 8px; /* arrondi des coins */
 	--font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 	--font-title: Georgia, 'Times New Roman', serif; /* titres un peu « carnet » */
+	--danger: #a32a14; /* rouge des suppressions */
+	/* La barre de navigation : hauteur en bas (téléphone), largeur à gauche (ordinateur).
+	   env(safe-area-inset-bottom) : la marge sous la barre des gestes de l'iPhone. */
+	--nav-height: calc(64px + env(safe-area-inset-bottom));
+	--rail-width: 0px;
+}
+
+/* Écran large (ordinateur) : la barre devient une colonne à gauche */
+@media (min-width: 900px) {
+	:root {
+		--nav-height: 0px;
+		--rail-width: 6rem;
+	}
+	body {
+		padding-left: var(--rail-width); /* le contenu commence après la colonne */
+	}
 }
 
 /* Les tailles incluent bordures et marges intérieures : plus simple à prévoir */
@@ -36,32 +52,24 @@ body {
 .page {
 	max-width: 40rem;
 	margin: 0 auto;
-	padding: 0.75rem 1rem 3rem;
+	/* En bas, la place de la barre de navigation, plus un peu d'air */
+	padding: 0.75rem 1rem calc(var(--nav-height) + 2.5rem);
 }
 
-/* --- En-tête commun à toutes les pages --- */
-header {
-	padding-bottom: 0.5rem;
-	margin-bottom: 1rem;
-	border-bottom: 1px solid var(--border);
+/* Un texte réservé aux lecteurs d'écran : invisible, mais lu à voix haute
+   (par exemple le titre d'une page dont le titre visible est ailleurs) */
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }
 
-/* L'e-mail et « Se déconnecter », petits, en haut à droite */
-header .account {
-	display: flex;
-	justify-content: flex-end;
-	align-items: center;
-	gap: 0.5rem;
-	font-size: 0.85rem;
-}
-
-header span {
-	color: var(--muted);
-}
-
-/* --- Bulles de navigation (en-tête) ---
-   Des liens en forme de pastille, assez grands pour le doigt (40 px de haut).
-   .active : la page affichée, en vert plein. */
+/* --- Bulles (pastilles) ---
+   Des liens ou boutons en forme de pastille, assez grands pour le doigt.
+   .active : l'élément choisi, en vert plein. */
 .pills {
 	display: flex;
 	flex-wrap: wrap; /* passent à la ligne sur un écran étroit */
@@ -71,7 +79,7 @@ header span {
 .pill {
 	display: inline-flex;
 	align-items: center;
-	min-height: 40px;
+	min-height: 44px;
 	padding: 0.3rem 0.9rem;
 	border: 1px solid var(--border);
 	border-radius: 999px; /* bords complètement arrondis */
@@ -89,65 +97,122 @@ header span {
 	color: white;
 }
 
-/* --- Onglets (sections d'un jardin) ---
-   Sur une seule ligne ; si l'écran est trop étroit, on les fait défiler du doigt
-   (overflow-x: auto). La ligne du bas est une ombre intérieure (inset) : le fond
-   de l'onglet actif passe par-dessus, et il « se détache » de la ligne. */
-.tabs {
-	display: flex;
-	gap: 0.2rem;
-	margin: 0 0 1rem;
-	box-shadow: inset 0 -2px 0 var(--border);
+/* Des bulles sur une seule ligne, qu'on fait défiler du doigt si elles débordent
+   (overflow-x: auto) : elles ne mangent pas la hauteur de l'écran */
+.pills.scroll {
+	flex-wrap: nowrap;
 	overflow-x: auto;
 	scrollbar-width: none; /* pas de barre de défilement visible */
+	padding-bottom: 0.2rem;
 }
-.tab {
-	display: inline-flex;
-	align-items: center;
-	flex-shrink: 0; /* un onglet ne rétrécit pas : on fait défiler à la place */
+.pills.scroll .pill {
+	flex-shrink: 0;
 	white-space: nowrap;
-	min-height: 44px;
-	padding: 0.3rem 0.8rem;
-	border: 2px solid transparent;
-	border-bottom: none;
-	border-radius: var(--radius) var(--radius) 0 0;
-	color: var(--muted);
-	font-weight: 600;
-	text-decoration: none;
-}
-.tab.active {
-	color: var(--accent);
-	background: var(--paper);
-	border-color: var(--border);
-}
-/* Écran étroit (téléphone) : onglets et bulles plus compacts */
-@media (max-width: 480px) {
-	.tab {
-		padding: 0.3rem 0.45rem;
-		font-size: 0.9rem;
-	}
-	/* Au jardin, on plante plus souvent qu'on ne règle : « + Planter » passe devant
-	   (order: -1), et c'est « Réglages » qui dépasse à droite, à faire défiler */
-	.tab.planter {
-		order: -1;
-		margin-left: 0;
-	}
-	.pill {
-		min-height: 38px;
-		padding: 0.25rem 0.75rem;
-		font-size: 0.95rem;
-	}
-}
-.tab.planter {
-	margin-left: auto; /* poussé à droite */
-	color: var(--accent);
 }
 
-/* Un petit bouton (Modifier, Annuler…) dans une liste */
+/* Un petit bouton (Modifier, Annuler…) dans une liste : moins large,
+   mais toujours 44 px de haut pour le doigt */
 button.small {
-	min-height: 36px;
-	padding: 0.2rem 0.7rem;
+	min-height: 44px;
+	padding: 0.2rem 0.8rem;
 	font-size: 0.9rem;
+}
+
+/* --- Les lignes de liste qu'on touche en entier ---
+   Toute la ligne est le lien (ou le bouton) : une grande cible, facile à
+   toucher même avec des gants. Le chevron › à droite dit « ça s'ouvre ». */
+.rows {
+	list-style: none;
+	padding: 0;
+	margin: 0.5rem 0;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+.rows > li {
+	margin: 0;
+	border-bottom: 1px solid var(--border);
+}
+.rows > li:last-child {
+	border-bottom: none;
+}
+.row-link {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	width: 100%;
+	min-height: 52px;
+	padding: 0.5rem 0.9rem;
+	color: var(--ink);
+	font: inherit;
+	font-weight: normal;
+	text-align: left;
+	text-decoration: none;
+	background: none;
+	border: none;
+	border-radius: 0;
+	cursor: pointer;
+}
+.row-link:hover {
+	background: #f3efe4;
+}
+/* Le texte de la ligne prend la place disponible, le chevron reste à droite */
+.row-link .grow {
+	flex: 1;
+	min-width: 0;
+}
+.row-link small {
+	display: block;
+}
+.row-link .chevron {
+	color: var(--muted);
+}
+
+/* Le bouton « + Nouvelle zone », « + Ajouter des graines »… qui ouvre un
+   formulaire de création au lieu de le laisser toujours affiché */
+.add-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+}
+
+/* Une section repliée (<details class="fold">) : on la déplie en touchant son
+   titre. Pour ce qui sert moins souvent (conditions de départ, bilan…). */
+details.fold {
+	margin: 0.75rem 0;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+details.fold > summary {
+	display: flex;
+	align-items: center;
+	min-height: 52px;
+	padding: 0 0.9rem;
+	font-weight: 600;
+	cursor: pointer;
+}
+details.fold[open] > summary {
+	border-bottom: 1px solid var(--border);
+}
+/* Le contenu d'une section dépliée : un peu d'air, et pas de double cadre
+   autour des formulaires qu'elle contient */
+details.fold > .fold-body {
+	padding: 0.25rem 0.9rem 0.9rem;
+}
+details.fold > .fold-body > form {
+	padding: 0;
+	border: none;
+}
+
+/* Le petit lien « ← Retour » en haut d'une page de détail */
+.back {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	min-height: 44px;
+	text-decoration: none;
+	font-weight: 600;
 }
 
 /* --- Titres et textes --- */
@@ -262,23 +327,25 @@ button.secondary {
 	border: 1px solid var(--accent);
 }
 
-/* Le bouton « Se déconnecter » de l'en-tête, plus discret */
-header button {
-	min-height: 0;
-	padding: 0.3rem 0.6rem;
-	font-weight: normal;
-	color: var(--accent);
-	background: none;
-	border: 1px solid var(--border);
+/* Un bouton de suppression : contour rouge, ou rouge plein pour confirmer */
+button.danger-outline {
+	color: var(--danger);
+	background: var(--card);
+	border: 1px solid var(--danger);
+}
+button.danger-button {
+	background: var(--danger);
 }
 
 /*
 	Les messages (réussite ou erreur) restent visibles en bas de l'écran,
-	même quand le formulaire est loin du bas de la page.
+	même quand le formulaire est loin du bas de la page, juste au-dessus de
+	la barre de navigation.
 */
 .message {
 	position: sticky;
-	bottom: 1rem;
+	bottom: calc(var(--nav-height) + 0.75rem);
+	z-index: 5;
 	padding: 0.75rem 1rem;
 	color: var(--paper);
 	background: var(--ink);
@@ -299,7 +366,7 @@ header button {
 .danger {
 	margin: 0.75rem 0;
 	padding: 0.75rem 1rem;
-	border: 2px solid #a32a14;
+	border: 2px solid var(--danger);
 	border-radius: var(--radius);
 	background: #fbe9e5;
 	color: #6e1c0d;

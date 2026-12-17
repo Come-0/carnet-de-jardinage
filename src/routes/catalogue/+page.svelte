@@ -1,10 +1,14 @@
 <!--
 	Mon catalogue : les espèces et les variétés que je cultive.
-	En haut, des bulles pour filtrer par usage et un menu pour trier ; puis la
-	liste ; puis les formulaires d'ajout, et la gestion des usages (tags).
+	En haut, les boutons d'ajout (qui ouvrent leur formulaire), des bulles pour
+	filtrer par usage et un menu pour trier ; puis la liste ; tout en bas, la
+	gestion des usages (tags).
+	L'adresse /catalogue?nouvelle=espece ouvre directement le formulaire
+	« Nouvelle espèce » (c'est ce que fait le bouton « + » de la barre du bas).
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		listMySpecies,
@@ -30,6 +34,7 @@
 	import SpeciesForm from '#lib/components/SpeciesForm.svelte';
 	import VarietyForm from '#lib/components/VarietyForm.svelte';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 
 	let speciesList = $state<Species[]>([]);
 	let message = $state('');
@@ -68,6 +73,11 @@
 		return species.varieties.every((variety) => variety.name === 'Commune');
 	}
 
+	// --- Le formulaire d'ajout ouvert en haut de page (un seul à la fois) ---
+	let creating = $state<'espece' | 'variete' | null>(
+		page.url.searchParams.get('nouvelle') === 'espece' ? 'espece' : null
+	);
+
 	// --- Modification d'une espèce, choix de l'espèce d'une nouvelle variété ---
 	let editingSpeciesId = $state<string | null>(null);
 	let varietySpeciesId = $state<string | null>(null);
@@ -93,9 +103,10 @@
 		try {
 			const id = await createSpecies(fields);
 			await load();
-			// La nouvelle espèce est choisie d'office dans « Nouvelle variété »
+			// La nouvelle espèce est choisie d'office dans « Nouvelle variété », qui s'ouvre
 			varietySpeciesId = id;
-			message = `${capitalizeFirst(fields.name)} a été ajoutée. Si tu connais sa variété, ajoute-la plus bas.`;
+			creating = 'variete';
+			message = `${capitalizeFirst(fields.name)} a été ajoutée. Si tu connais sa variété, ajoute-la ici.`;
 		} catch (error) {
 			message = (error as Error).message;
 			throw error; // le formulaire garde ce qui a été tapé
@@ -136,6 +147,7 @@
 		try {
 			await createVariety(varietySpeciesId, fields);
 			await load();
+			creating = null;
 			message = `${capitalizeFirst(fields.name)} a été ajoutée.`;
 		} catch (error) {
 			message = (error as Error).message;
@@ -173,14 +185,47 @@
 </script>
 
 <h1>Mon catalogue</h1>
-<p>
-	Les espèces et variétés que tu cultives, attachées à ton compte. Une espèce dont tu ne connais pas
-	la variété garde la variété « Commune ».
-</p>
 
-<!-- Filtres : un toucher coche ou décoche un usage -->
+<!-- Les ajouts : des boutons qui ouvrent leur formulaire, plutôt que des formulaires toujours affichés -->
+{#if creating === 'espece'}
+	<h2>Nouvelle espèce</h2>
+	<SpeciesForm
+		tagSuggestions={suggestions}
+		submitLabel="Ajouter l'espèce"
+		onsave={handleCreateSpecies}
+		oncancel={() => (creating = null)}
+	/>
+{:else if creating === 'variete'}
+	<h2>Nouvelle variété</h2>
+	<VarietyForm submitLabel="Ajouter la variété" onsave={handleCreateVariety} oncancel={() => (creating = null)}>
+		<!-- Ce <label> est le `children` du formulaire : il s'affiche en haut -->
+		<label>
+			Espèce
+			<select bind:value={varietySpeciesId}>
+				<option value={null}>Choisir…</option>
+				{#each speciesList as species (species.id)}
+					<!-- Les espèces dont on ne connaît pas encore la variété sont signalées -->
+					<option value={species.id}>{species.name}{withoutVariety(species) ? ' · sans variété' : ''}</option>
+				{/each}
+			</select>
+		</label>
+	</VarietyForm>
+{:else}
+	<div class="add-row">
+		<button type="button" class="secondary add-button" onclick={() => (creating = 'espece')}>
+			<Icon name="plus" size={18} /> Nouvelle espèce
+		</button>
+		{#if speciesList.length > 0}
+			<button type="button" class="secondary add-button" onclick={() => (creating = 'variete')}>
+				<Icon name="plus" size={18} /> Nouvelle variété
+			</button>
+		{/if}
+	</div>
+{/if}
+
+<!-- Filtres : un toucher coche ou décoche un usage. Une seule ligne, qu'on fait défiler -->
 {#if speciesList.length > 0}
-	<div class="pills" role="group" aria-label="Filtrer par usage">
+	<div class="pills scroll" role="group" aria-label="Filtrer par usage">
 		<button
 			type="button"
 			class="pill"
@@ -232,7 +277,8 @@
 			<p class="delete-row">
 				<ConfirmButton
 					label="Supprimer l'espèce"
-					question="Supprimer l'espèce et ses variétés ?"
+					question="Supprimer {species.name} et ses variétés ?"
+					confirmLabel="Supprimer l'espèce"
 					onconfirm={() => handleDeleteSpecies(species)}
 				/>
 			</p>
@@ -270,32 +316,16 @@
 	</section>
 {:else}
 	{#if speciesList.length === 0}
-		<p>Ton catalogue est vide : commence par ajouter une espèce, par exemple « Tomate ».</p>
+		<p>
+			Ton catalogue est vide : commence par ajouter une espèce, par exemple « Tomate ». Une espèce
+			dont tu ne connais pas la variété garde la variété « Commune ».
+		</p>
 	{:else}
 		<p>Aucune espèce ne porte tous ces usages.</p>
 	{/if}
 {/each}
 
-<h2>Nouvelle espèce</h2>
-<SpeciesForm tagSuggestions={suggestions} submitLabel="Ajouter l'espèce" onsave={handleCreateSpecies} />
-
-<!-- On ne peut ajouter une variété que s'il existe au moins une espèce -->
 {#if speciesList.length > 0}
-	<h2>Nouvelle variété</h2>
-	<VarietyForm submitLabel="Ajouter la variété" onsave={handleCreateVariety}>
-		<!-- Ce <label> est le `children` du formulaire : il s'affiche en haut -->
-		<label>
-			Espèce
-			<select bind:value={varietySpeciesId}>
-				<option value={null}>Choisir…</option>
-				{#each speciesList as species (species.id)}
-					<!-- Les espèces dont on ne connaît pas encore la variété sont signalées -->
-					<option value={species.id}>{species.name}{withoutVariety(species) ? ' · sans variété' : ''}</option>
-				{/each}
-			</select>
-		</label>
-	</VarietyForm>
-
 	<details class="manage">
 		<summary>Gérer les usages ({tags.length})</summary>
 		<p class="hint">
@@ -344,6 +374,11 @@
 {/if}
 
 <style>
+	.add-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
 	.toolbar {
 		display: flex;
 		justify-content: space-between;

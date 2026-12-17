@@ -1,6 +1,8 @@
 <!--
 	Mes graines : le stock, ce qu'il faut semer ce mois-ci, et le bouton « Semer »
 	qui ouvre une nouvelle plantation déjà remplie.
+	Chaque sachet est une ligne : « Semer » reste visible (c'est le geste
+	fréquent) ; toucher la ligne ouvre le reste (modifier, épuisé, supprimer).
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
@@ -23,12 +25,14 @@
 	} from '#lib/data/seeds.ts';
 	import { formatDate, today } from '#lib/format.ts';
 	import SeedForm from '#lib/components/SeedForm.svelte';
-	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import { deleteWithUndo } from '#lib/undo.svelte.ts';
 
 	let seeds = $state<Seed[]>([]);
 	let varieties = $state<Variety[]>([]);
 	let message = $state('');
-	let editingId = $state<string | null>(null);
+	let editingId = $state<string | null>(null); // le sachet ouvert
+	let adding = $state(false); // le formulaire d'ajout est-il ouvert ?
 
 	// Le mois en cours, de 1 à 12 (getMonth() compte de 0 à 11, d'où le + 1)
 	const month = new Date().getMonth() + 1;
@@ -52,6 +56,7 @@
 		try {
 			await createSeed(fields);
 			await load();
+			adding = false;
 			message = 'Graines ajoutées.';
 		} catch (error) {
 			message = (error as Error).message;
@@ -75,20 +80,22 @@
 	async function toggleUsedUp(seed: Seed) {
 		try {
 			await setUsedUp(seed.id, !seed.used_up);
+			editingId = null;
 			await load();
 		} catch (error) {
 			message = (error as Error).message;
 		}
 	}
 
-	async function handleDelete(seed: Seed) {
-		try {
-			await deleteSeed(seed.id);
-			await load();
-			message = 'Graines supprimées.';
-		} catch (error) {
-			message = (error as Error).message;
-		}
+	// Supprimé tout de suite, avec « Annuler » pendant quelques secondes
+	function handleDelete(seed: Seed) {
+		editingId = null;
+		deleteWithUndo(
+			'Graines supprimées',
+			() => (seeds = seeds.filter((s) => s.id !== seed.id)),
+			() => deleteSeed(seed.id),
+			() => void load()
+		);
 	}
 
 	// L'adresse du formulaire de plantation, prérempli avec ces graines
@@ -100,14 +107,26 @@
 </script>
 
 <h1>Mes graines</h1>
-<p>
-	Ton stock de graines, avec quand et comment les semer. « Semer » ouvre une nouvelle plantation déjà
-	remplie.
-</p>
+
+<!-- Le formulaire d'ajout reste fermé tant qu'on n'en a pas besoin -->
+{#if adding}
+	{#if varieties.length === 0}
+		<p>
+			Les graines se rattachent à une plante de <a href={resolve('/catalogue')}>ton catalogue</a> :
+			ajoute d'abord l'espèce, puis reviens ici.
+		</p>
+	{:else}
+		<SeedForm {varieties} submitLabel="Ajouter au stock" onsave={handleCreate} oncancel={() => (adding = false)} />
+	{/if}
+{:else}
+	<button type="button" class="secondary add-button" onclick={() => (adding = true)}>
+		<Icon name="plus" size={18} /> Ajouter des graines
+	</button>
+{/if}
 
 <!-- Un morceau réutilisé deux fois : la description d'un sachet -->
 {#snippet seedDetails(seed: Seed)}
-	<p class="facts">
+	<span class="facts">
 		{#if seed.quantity}<span>{seed.quantity}</span>{/if}
 		{#if seed.sow_from}<span>semis {sowingText(seed)}</span>{/if}
 		{#if seed.sow_method}<span>{sowMethodLabels[seed.sow_method].toLowerCase()}</span>{/if}
@@ -118,8 +137,7 @@
 			</span>
 		{/if}
 		{#if seed.source}<span>{seed.source}</span>{/if}
-	</p>
-	{#if seed.notes}<p class="notes">{seed.notes}</p>{/if}
+	</span>
 {/snippet}
 
 <!-- Les liens « Semer », un par jardin -->
@@ -147,56 +165,66 @@
 {/if}
 
 <h2>Mon stock ({inStock.length})</h2>
-{#each inStock as seed (seed.id)}
-	<section class="seed">
-		{#if editingId === seed.id}
-			<SeedForm
-				{seed}
-				{varieties}
-				submitLabel="Enregistrer"
-				onsave={(fields) => handleUpdate(seed.id, fields)}
-				oncancel={() => (editingId = null)}
-			/>
-		{:else}
-			<h3>{seedLabel(seed)}</h3>
-			{@render seedDetails(seed)}
-			<div class="buttons">
-				{@render sowButtons(seed)}
-				<button type="button" class="secondary small" onclick={() => (editingId = seed.id)}>Modifier</button>
-				<button type="button" class="secondary small" onclick={() => toggleUsedUp(seed)}>Sachet épuisé</button>
-				<ConfirmButton question="Supprimer ces graines ?" onconfirm={() => handleDelete(seed)} />
-			</div>
-		{/if}
-	</section>
+{#if inStock.length > 0}
+	<p class="hint">Touche un sachet pour le modifier, le marquer épuisé ou le supprimer.</p>
+	<ul class="rows">
+		{#each inStock as seed (seed.id)}
+			<li>
+				<div class="seed-row">
+					<!-- Toute la ligne ouvre (ou referme) le sachet. aria-expanded : ouvert ou non -->
+					<button
+						type="button"
+						class="row-link"
+						aria-expanded={editingId === seed.id}
+						onclick={() => (editingId = editingId === seed.id ? null : seed.id)}
+					>
+						<span class="grow">
+							<strong>{seedLabel(seed)}</strong>
+							{@render seedDetails(seed)}
+							{#if seed.notes}<small class="notes">{seed.notes}</small>{/if}
+						</span>
+					</button>
+					<span class="sow">{@render sowButtons(seed)}</span>
+				</div>
+				{#if editingId === seed.id}
+					<div class="details">
+						<SeedForm
+							{seed}
+							{varieties}
+							submitLabel="Enregistrer"
+							onsave={(fields) => handleUpdate(seed.id, fields)}
+							oncancel={() => (editingId = null)}
+						/>
+						<div class="buttons">
+							<button type="button" class="secondary small" onclick={() => toggleUsedUp(seed)}>Sachet épuisé</button>
+							<button type="button" class="small danger-outline" onclick={() => handleDelete(seed)}>Supprimer</button>
+						</div>
+					</div>
+				{/if}
+			</li>
+		{/each}
+	</ul>
 {:else}
 	<p>Aucune graine en stock pour l'instant.</p>
-{/each}
-
-<h2>Ajouter des graines</h2>
-{#if varieties.length === 0}
-	<p>
-		Les graines se rattachent à une plante de <a href={resolve('/catalogue')}>ton catalogue</a> :
-		ajoute d'abord l'espèce, puis reviens ici.
-	</p>
-{:else}
-	<SeedForm {varieties} submitLabel="Ajouter au stock" onsave={handleCreate} />
 {/if}
 
 {#if usedUp.length > 0}
-	<details class="used-up">
+	<details class="fold">
 		<summary>Sachets épuisés ({usedUp.length})</summary>
-		{#each usedUp as seed (seed.id)}
-			<section class="seed">
-				<h3>{seedLabel(seed)}</h3>
-				{@render seedDetails(seed)}
-				<span class="buttons">
-					<button type="button" class="secondary small" onclick={() => toggleUsedUp(seed)}>
-						Remettre en stock
-					</button>
-					<ConfirmButton question="Supprimer ces graines ?" onconfirm={() => handleDelete(seed)} />
-				</span>
-			</section>
-		{/each}
+		<div class="fold-body">
+			{#each usedUp as seed (seed.id)}
+				<section class="seed">
+					<strong>{seedLabel(seed)}</strong>
+					{@render seedDetails(seed)}
+					<span class="buttons">
+						<button type="button" class="secondary small" onclick={() => toggleUsedUp(seed)}>
+							Remettre en stock
+						</button>
+						<button type="button" class="small danger-outline" onclick={() => handleDelete(seed)}>Supprimer</button>
+					</span>
+				</section>
+			{/each}
+		</div>
 	</details>
 {/if}
 
@@ -225,18 +253,38 @@
 		gap: 0.4rem;
 		padding: 0.3rem 0;
 	}
-	.seed {
-		padding: 0.3rem 0 0.6rem;
-		border-bottom: 1px solid var(--border);
+	.hint {
+		margin: 0;
+		color: var(--muted);
+		font-size: 0.9rem;
 	}
-	.seed h3 {
-		margin: 0.5rem 0 0.2rem;
+	/* Une ligne de sachet : le texte (qui s'ouvre au toucher) et « Semer » à droite */
+	.seed-row {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding-right: 0.6rem;
+	}
+	.sow {
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+	}
+	.details {
+		padding: 0 0.9rem 0.9rem;
+	}
+	.details :global(form) {
+		margin-top: 0;
+	}
+	.seed {
+		padding: 0.5rem 0;
+		border-bottom: 1px solid var(--border);
 	}
 	.facts {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.3rem 0.8rem;
-		margin: 0;
+		gap: 0.1rem 0.8rem;
+		margin: 0.1rem 0 0;
 		color: var(--muted);
 		font-size: 0.9rem;
 	}
@@ -247,22 +295,13 @@
 	.notes {
 		margin: 0.2rem 0 0;
 		font-size: 0.9rem;
+		color: var(--ink);
 	}
 	.buttons {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.4rem;
 		margin-top: 0.4rem;
-		align-items: center;
-	}
-	.used-up {
-		margin: 1.5rem 0;
-	}
-	.used-up summary {
-		cursor: pointer;
-		font-weight: 600;
-		min-height: 44px;
-		display: flex;
 		align-items: center;
 	}
 </style>

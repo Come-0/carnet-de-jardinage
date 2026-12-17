@@ -18,6 +18,7 @@
 	} from '#lib/data/catalog.ts';
 	import VarietyForm from '#lib/components/VarietyForm.svelte';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import { goto } from '$app/navigation';
 	import {
 		listVarietyPlantings,
@@ -103,7 +104,7 @@
 	load();
 </script>
 
-<p><a class="pill" href={resolve('/catalogue')}>← Mon catalogue</a></p>
+<a class="back" href={resolve('/catalogue')}><Icon name="back" size={18} /> Mon catalogue</a>
 
 {#if variety}
 	<h1>{variety.species_name} {variety.name === 'Commune' ? '' : variety.name}</h1>
@@ -133,7 +134,11 @@
 				</a>
 			{/if}
 			<button type="button" class="secondary small" onclick={() => (editing = true)}>Modifier</button>
-			<ConfirmButton question="Supprimer la variété ?" onconfirm={handleDelete} />
+			<ConfirmButton
+				question="Supprimer cette variété du catalogue ?"
+				confirmLabel="Supprimer la variété"
+				onconfirm={handleDelete}
+			/>
 		</div>
 	{/if}
 

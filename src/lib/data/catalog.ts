@@ -1,6 +1,7 @@
 // Catalogue : les espèces et leurs variétés.
 // Le catalogue appartient au compte, pas à un jardin : il te suit si tu changes de jardin.
 import { supabase } from './supabase';
+import { capitalizeFirst } from '#lib/format.ts';
 import { uniqueSorted } from './locations.ts';
 
 // --- Les listes de choix, avec leurs libellés en français ---
@@ -178,12 +179,61 @@ export async function updateSpecies(id: string, fields: SpeciesFields): Promise<
 	if (error) throw new Error(inFrench(error, 'espèce'));
 }
 
-// Ajoute une variété à une espèce de mon catalogue.
+// Ajoute une variété à une espèce de mon catalogue et renvoie son identifiant.
 // Si l'espèce n'avait que sa variété « Commune », jamais plantée, la base la
 // supprime d'elle-même (08_ameliorations.sql) : plus d'espèce en double.
-export async function createVariety(speciesId: string, fields: VarietyFields): Promise<void> {
-	const { error } = await supabase.from('varieties').insert({ species_id: speciesId, ...fields });
+export async function createVariety(speciesId: string, fields: VarietyFields): Promise<string> {
+	const { data, error } = await supabase
+		.from('varieties')
+		.insert({ species_id: speciesId, ...fields })
+		.select('id')
+		.single();
 	if (error) throw new Error(inFrench(error, 'variété'));
+	return data.id;
+}
+
+// Ajout express depuis le formulaire de plantation : on tape le nom de
+// l'espèce et, si on la connaît, celui de la variété. Renvoie l'identifiant
+// de la variété à planter. Ce qui existe déjà est réutilisé :
+// - la plante existe déjà (dans mon catalogue ou celui d'un jardin partagé) :
+//   on la reprend telle quelle ;
+// - l'espèce est dans MON catalogue, pas la variété : on ajoute la variété ;
+// - sinon : on crée l'espèce (la base lui donne une variété « Commune »),
+//   puis la variété si un nom a été donné.
+// Les détails (taille, usages, exposition, toxicité…) se complètent plus tard
+// dans le catalogue.
+export async function quickAddPlant(userId: string, speciesName: string, varietyName: string): Promise<string> {
+	const speciesClean = capitalizeFirst(speciesName);
+	const varietyClean = capitalizeFirst(varietyName) || 'Commune';
+	if (!speciesClean) throw new Error("Indique au moins le nom de l'espèce.");
+	// Même nom, sans tenir compte des majuscules ni des accents
+	// (sensitivity: 'base' : « tomate » = « Tomate », « Erable » = « Érable »)
+	const same = (a: string, b: string) => a.localeCompare(b, 'fr', { sensitivity: 'base' }) === 0;
+
+	const plantable = await listPlantableVarieties();
+	const existing = plantable.find((v) => same(v.species_name, speciesClean) && same(v.name, varietyClean));
+	if (existing) return existing.id;
+
+	const mine = await listMySpecies(userId);
+	const species = mine.find((s) => same(s.name, speciesClean));
+	const speciesId =
+		species?.id ?? (await createSpecies({ name: speciesClean, tags: [], size_range: null, perennial: false }));
+
+	// Espèce toute neuve, sans nom de variété : sa « Commune » vient d'être créée par la base
+	if (varietyClean === 'Commune' && !species) {
+		const created = (await listPlantableVarieties()).find(
+			(v) => v.species_id === speciesId && v.name === 'Commune'
+		);
+		if (created) return created.id;
+	}
+	return createVariety(speciesId, {
+		name: varietyClean,
+		notes: null,
+		link: null,
+		exposure: null,
+		toxicity: null,
+		toxicity_notes: null
+	});
 }
 
 // Modifie une variété

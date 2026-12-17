@@ -1,7 +1,9 @@
 <!--
 	Réglages d'un jardin : le jardin lui-même, ses zones, ses emplacements (avec le
-	déplacement des pots) et ses membres. Tout se modifie avec les boutons « Modifier »
-	et se supprime avec « Supprimer » (après confirmation).
+	déplacement des pots) et ses membres. On y arrive depuis « Plus ».
+	Chaque élément est une ligne : la toucher ouvre son formulaire de modification,
+	qui contient aussi « Supprimer » (avec confirmation). Les formulaires de
+	création restent fermés derrière un bouton « + Nouvelle zone », etc.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
@@ -45,6 +47,7 @@
 	import ZoneForm from '#lib/components/ZoneForm.svelte';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 	import LocationForm from '#lib/components/LocationForm.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 
 	let { params }: PageProps = $props(); // ce que SvelteKit donne à la page
 	const gardenId = $derived(params.id); // le [id] de l'adresse de la page
@@ -64,6 +67,10 @@
 	// L'élément en cours de modification : son identifiant, ou null
 	let editingZoneId = $state<string | null>(null);
 	let editingLocationId = $state<string | null>(null);
+	// Les formulaires de création ouverts
+	let creatingZone = $state(false);
+	let creatingLocation = $state(false);
+	let inviting = $state(false);
 
 	// --- Déplacement d'un pot ---
 	// Seuls les emplacements mobiles peuvent être déplacés.
@@ -92,6 +99,21 @@
 		}
 	}
 
+	// Le sous-titre d'un emplacement : type, zone, substrat, taille…, séparés par « · ».
+	// `.filter(Boolean)` retire les morceaux vides avant de les assembler avec join.
+	function locationDetails(location: GardenLocation): string {
+		return [
+			kindLabels[location.kind],
+			zoneNameOf(location.zone_id),
+			location.substrate,
+			sizeText(location),
+			location.is_mobile ? 'mobile' : '',
+			location.covers_garden ? 'tout le jardin' : ''
+		]
+			.filter(Boolean)
+			.join(' · ');
+	}
+
 	// Le nom d'une zone à partir de son identifiant ('' si aucune)
 	function zoneNameOf(zoneId: string | null): string {
 		const zone = zones.find((z) => z.id === zoneId);
@@ -112,7 +134,7 @@
 		try {
 			await updateGarden(gardenId, gardenName, gardenTown);
 			garden = await getGarden(gardenId);
-			refreshGardens(); // le nom change aussi dans les onglets de l'en-tête
+			refreshGardens(); // le nom change aussi dans la page Plus et le menu des jardins
 			editingGarden = false;
 			message = 'Jardin modifié.';
 		} catch (error) {
@@ -126,6 +148,7 @@
 		message = '';
 		try {
 			await deleteZone(zone.id);
+			editingZoneId = null;
 			zones = await listZones(gardenId);
 			locations = await listLocations(gardenId); // leurs emplacements n'ont plus de zone
 			message = `${zone.name} a été supprimée.`;
@@ -138,6 +161,7 @@
 		message = '';
 		try {
 			await deleteLocation(location.id);
+			editingLocationId = null;
 			locations = await listLocations(gardenId);
 			message = `${location.name} a été supprimé.`;
 		} catch (error) {
@@ -157,7 +181,7 @@
 		message = '';
 		try {
 			await deleteGarden(gardenId);
-			await refreshGardens(); // l'onglet du jardin disparaît de l'en-tête
+			await refreshGardens(); // le jardin disparaît de la liste
 			await goto(resolve('/'));
 		} catch (error) {
 			message = (error as Error).message;
@@ -171,6 +195,7 @@
 		try {
 			await createZone(gardenId, name, exposure);
 			zones = await listZones(gardenId);
+			creatingZone = false;
 			message = `${name} a été ajoutée.`;
 		} catch (error) {
 			message = (error as Error).message;
@@ -198,6 +223,7 @@
 			if (coversGarden) await makeGardenGround(created.id);
 			locations = await listLocations(gardenId);
 			substrates = await listSubstrates(); // un nouveau substrat rejoint la liste
+			creatingLocation = false;
 			message = `${fields.name} a été ajouté.`;
 		} catch (error) {
 			message = (error as Error).message;
@@ -255,6 +281,7 @@
 			members = await listMembers(gardenId);
 			message = `${inviteEmail} a été ajouté(e).`;
 			inviteEmail = '';
+			inviting = false;
 		} catch (error) {
 			message = (error as Error).message;
 		} finally {
@@ -265,6 +292,8 @@
 	load();
 </script>
 
+
+<a class="back" href={resolve('/plus')}><Icon name="back" size={18} /> Plus</a>
 
 {#if garden}
 	<h1>Réglages : {garden.name}</h1>
@@ -286,111 +315,141 @@
 			</div>
 		</form>
 	{:else}
-		<p class="row">
-			<span>{garden.town ? `${garden.name} · ${garden.town}` : garden.name}</span>
-			<button type="button" class="secondary small" onclick={startEditingGarden}>Modifier</button>
-		</p>
+		<ul class="rows">
+			<li>
+				<button type="button" class="row-link" onclick={startEditingGarden}>
+					<span class="grow">{garden.name}<small>{garden.town ?? 'commune non renseignée'}</small></span>
+					<span class="chevron"><Icon name="pencil" size={18} /></span>
+				</button>
+			</li>
+		</ul>
 	{/if}
 
 	<h2>Zones</h2>
-	<ul class="items">
-		{#each zones as zone (zone.id)}
-			<li>
-				{#if editingZoneId === zone.id}
-					<!-- La zone en cours de modification : son formulaire, prérempli -->
-					<ZoneForm
-						{zone}
-						submitLabel="Enregistrer"
-						onsave={(name, exposure) => handleUpdateZone(zone.id, name, exposure)}
-						oncancel={() => (editingZoneId = null)}
-					/>
-				{:else}
-					<span>
-						<strong>{zone.name}</strong>
-						{#if zone.exposure} · {exposureLabels[zone.exposure]}{/if}
-					</span>
-					<span class="row-buttons">
-						<button type="button" class="secondary small" onclick={() => (editingZoneId = zone.id)}>
-							Modifier
+	{#if zones.length > 0}
+		<ul class="rows">
+			{#each zones as zone (zone.id)}
+				<li>
+					{#if editingZoneId === zone.id}
+						<!-- La zone en cours de modification : son formulaire, prérempli, et « Supprimer » -->
+						<div class="editing">
+							<ZoneForm
+								{zone}
+								submitLabel="Enregistrer"
+								onsave={(name, exposure) => handleUpdateZone(zone.id, name, exposure)}
+								oncancel={() => (editingZoneId = null)}
+							/>
+							<ConfirmButton
+								label="Supprimer la zone"
+								question="Supprimer la zone « {zone.name} » ? Ses emplacements restent, sans zone."
+								onconfirm={() => handleDeleteZone(zone)}
+							/>
+						</div>
+					{:else}
+						<button type="button" class="row-link" onclick={() => (editingZoneId = zone.id)}>
+							<span class="grow">
+								{zone.name}
+								{#if zone.exposure}<small>{exposureLabels[zone.exposure]}</small>{/if}
+							</span>
+							<span class="chevron"><Icon name="pencil" size={18} /></span>
 						</button>
-						<ConfirmButton question="Supprimer la zone ?" onconfirm={() => handleDeleteZone(zone)} />
-					</span>
-				{/if}
-			</li>
-		{:else}
-			<li>Aucune zone pour l'instant.</li>
-		{/each}
-	</ul>
-
-	<h3>Nouvelle zone</h3>
-	<ZoneForm submitLabel="Créer la zone" onsave={handleCreateZone} />
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{:else}
+		<p>Aucune zone pour l'instant.</p>
+	{/if}
+	{#if creatingZone}
+		<ZoneForm submitLabel="Créer la zone" onsave={handleCreateZone} oncancel={() => (creatingZone = false)} />
+	{:else}
+		<button type="button" class="secondary add-button" onclick={() => (creatingZone = true)}>
+			<Icon name="plus" size={18} /> Nouvelle zone
+		</button>
+	{/if}
 
 	<h2>Emplacements</h2>
-	<ul class="items">
-		{#each locations as location (location.id)}
-			<li>
-				{#if editingLocationId === location.id}
-					<LocationForm
-						{location}
-						{zones}
-						{substrates}
-						submitLabel="Enregistrer"
-						onsave={(fields, coversGarden) => handleUpdateLocation(location.id, fields, coversGarden)}
-						oncancel={() => (editingLocationId = null)}
-					/>
-				{:else}
-					<span>
-						<strong>{location.name}</strong> · {kindLabels[location.kind]}
-						{#if location.zone_id} · {zoneNameOf(location.zone_id)}{/if}
-						{#if location.substrate} · {location.substrate}{/if}
-						{#if sizeText(location)} · {sizeText(location)}{/if}
-						{#if location.is_mobile} · mobile{/if}
-						{#if location.covers_garden} · tout le jardin{/if}
-					</span>
-					<span class="row-buttons">
-						<button type="button" class="secondary small" onclick={() => (editingLocationId = location.id)}>
-							Modifier
+	{#if locations.length > 0}
+		<ul class="rows">
+			{#each locations as location (location.id)}
+				<li>
+					{#if editingLocationId === location.id}
+						<div class="editing">
+							<LocationForm
+								{location}
+								{zones}
+								{substrates}
+								submitLabel="Enregistrer"
+								onsave={(fields, coversGarden) => handleUpdateLocation(location.id, fields, coversGarden)}
+								oncancel={() => (editingLocationId = null)}
+							/>
+							<ConfirmButton
+								label="Supprimer l'emplacement"
+								question="Supprimer « {location.name} » ?"
+								onconfirm={() => handleDeleteLocation(location)}
+							/>
+						</div>
+					{:else}
+						<button type="button" class="row-link" onclick={() => (editingLocationId = location.id)}>
+							<span class="grow">
+								{location.name}
+								<small>{locationDetails(location)}</small>
+							</span>
+							<span class="chevron"><Icon name="pencil" size={18} /></span>
 						</button>
-						<ConfirmButton question="Supprimer l'emplacement ?" onconfirm={() => handleDeleteLocation(location)} />
-					</span>
-				{/if}
-			</li>
-		{:else}
-			<li>Aucun emplacement pour l'instant.</li>
-		{/each}
-	</ul>
-
-	<h3>Nouvel emplacement</h3>
-	<LocationForm {zones} {substrates} submitLabel="Créer l'emplacement" onsave={handleCreateLocation} />
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{:else}
+		<p>Aucun emplacement pour l'instant.</p>
+	{/if}
+	{#if creatingLocation}
+		<LocationForm
+			{zones}
+			{substrates}
+			submitLabel="Créer l'emplacement"
+			onsave={handleCreateLocation}
+			oncancel={() => (creatingLocation = false)}
+		/>
+	{:else}
+		<button type="button" class="secondary add-button" onclick={() => (creatingLocation = true)}>
+			<Icon name="plus" size={18} /> Nouvel emplacement
+		</button>
+	{/if}
 
 	<!-- Ce formulaire n'apparaît que s'il existe au moins un emplacement mobile -->
 	{#if mobileLocations.length > 0}
-		<h3>Déplacer un pot</h3>
-		<form onsubmit={handleMove}>
-			<label>
-				Pot
-				<select bind:value={moveLocationId}>
-					<option value={null}>Choisir…</option>
-					{#each mobileLocations as location (location.id)}
-						<option value={location.id}>{location.name}</option>
-					{/each}
-				</select>
-			</label>
-			<label>
-				Vers
-				<select bind:value={moveZoneId}>
-					<option value={null}>Choisir…</option>
-					{#each zones as zone (zone.id)}
-						<option value={zone.id}>{zone.name}</option>
-					{/each}
-				</select>
-			</label>
-			<label>
-				Le
-				<input type="date" bind:value={moveDate} required />
-			</label>
-			<button type="submit" disabled={moveBusy}>Déplacer</button>
-		</form>
+		<details class="fold">
+			<summary>Déplacer un pot</summary>
+			<div class="fold-body">
+				<form onsubmit={handleMove}>
+					<label>
+						Pot
+						<select bind:value={moveLocationId}>
+							<option value={null}>Choisir…</option>
+							{#each mobileLocations as location (location.id)}
+								<option value={location.id}>{location.name}</option>
+							{/each}
+						</select>
+					</label>
+					<label>
+						Vers
+						<select bind:value={moveZoneId}>
+							<option value={null}>Choisir…</option>
+							{#each zones as zone (zone.id)}
+								<option value={zone.id}>{zone.name}</option>
+							{/each}
+						</select>
+					</label>
+					<label>
+						Le
+						<input type="date" bind:value={moveDate} required />
+					</label>
+					<button type="submit" disabled={moveBusy}>Déplacer</button>
+				</form>
+			</div>
+		</details>
 	{/if}
 
 	<h2>Membres</h2>
@@ -402,14 +461,22 @@
 			</li>
 		{/each}
 	</ul>
-
-	<form onsubmit={handleInvite}>
-		<label>
-			E-mail
-			<input type="email" bind:value={inviteEmail} required />
-		</label>
-		<button type="submit" disabled={inviteBusy}>Inviter</button>
-	</form>
+	{#if inviting}
+		<form onsubmit={handleInvite}>
+			<label>
+				E-mail de la personne à inviter
+				<input type="email" bind:value={inviteEmail} required />
+			</label>
+			<div class="buttons">
+				<button type="submit" disabled={inviteBusy}>Inviter</button>
+				<button type="button" class="secondary" onclick={() => (inviting = false)}>Annuler</button>
+			</div>
+		</form>
+	{:else}
+		<button type="button" class="secondary add-button" onclick={() => (inviting = true)}>
+			<Icon name="plus" size={18} /> Inviter quelqu'un
+		</button>
+	{/if}
 
 	<!-- Supprimer le jardin : réservé au propriétaire, avec une confirmation forte -->
 	{#if isOwner}
@@ -418,8 +485,8 @@
 			<form onsubmit={handleDeleteGarden}>
 				<p>
 					Tout disparaîtra : zones, emplacements, plantations, journal, récoltes et photos. Pense à
-					télécharger une sauvegarde depuis l'accueil avant. Pour confirmer, tape le nom du jardin :
-					<strong>{garden.name}</strong>
+					télécharger une sauvegarde depuis la page « Plus » avant. Pour confirmer, tape le nom du
+					jardin : <strong>{garden.name}</strong>
 				</p>
 				<label>
 					Nom du jardin
@@ -438,44 +505,33 @@
 {/if}
 
 <style>
-	/* Une ligne de liste : le texte à gauche, le bouton Modifier à droite */
-	.items {
-		list-style: none;
+	/* Un élément en cours de modification : son formulaire, puis « Supprimer » */
+	.editing {
+		padding: 0 0.9rem 0.9rem;
+	}
+	.editing :global(form) {
+		margin: 0.5rem 0 0.75rem;
 		padding: 0;
+		border: none;
 	}
-	.items li,
-	.row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-		padding: 0.4rem 0;
-		border-bottom: 1px solid var(--border);
-	}
-	/* Un formulaire de modification prend toute la largeur de la ligne */
-	.items li > :global(form) {
-		flex: 1;
-	}
-	.buttons,
-	.row-buttons {
+	.buttons {
 		display: flex;
 		gap: 0.5rem;
 		flex-wrap: wrap;
 		align-items: center;
+	}
+	.add-button {
+		margin-top: 0.25rem;
 	}
 	.danger-zone {
-		margin: 2rem 0 1rem;
+		margin: 2.5rem 0 1rem;
 	}
 	.danger-zone summary {
 		cursor: pointer;
 		font-weight: 600;
-		color: #a32a14;
+		color: var(--danger);
 		min-height: 44px;
 		display: flex;
 		align-items: center;
-	}
-	.danger-button {
-		background: #a32a14;
 	}
 </style>

@@ -1,4 +1,9 @@
-<!-- Nouvelle plantation : le formulaire « ajout rapide » -->
+<!--
+	Nouvelle plantation : le formulaire « ajout rapide ».
+	Une plante pas encore dans le catalogue ? Le bouton « + Nouvelle plante »
+	ouvre l'ajout express (QuickPlant) juste au-dessus : la plante est créée,
+	puis choisie d'office, sans quitter la page.
+-->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -15,6 +20,8 @@
 	import { today } from '#lib/format.ts';
 	import { getSeed, setUsedUp, seedLabel, type Seed } from '#lib/data/seeds.ts';
 	import PlantingPlacer from '#lib/components/PlantingPlacer.svelte';
+	import QuickPlant from '#lib/components/QuickPlant.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import type { Shape } from '#lib/plan-geometry.ts';
 
 	let { params }: PageProps = $props();
@@ -23,6 +30,7 @@
 	let locations = $state<GardenLocation[]>([]);
 	let varieties = $state<Variety[]>([]);
 	let loaded = $state(false); // passe à true quand les listes sont chargées
+	let addingPlant = $state(false); // l'ajout express d'une plante est-il ouvert ?
 	let message = $state('');
 	let busy = $state(false);
 
@@ -71,6 +79,14 @@
 		}
 	}
 
+	// Une plante vient d'être ajoutée au catalogue : on relit la liste et on la choisit
+	async function handleQuickAdded(newVarietyId: string) {
+		varieties = await listPlantableVarieties();
+		varietyId = newVarietyId;
+		addingPlant = false;
+		message = `${plantingLabel} : ajoutée au catalogue et choisie.`;
+	}
+
 	async function handleCreate(event: SubmitEvent) {
 		event.preventDefault();
 		if (!varietyId || !locationId) {
@@ -114,17 +130,20 @@
 	</p>
 {/if}
 
-{#if loaded && varieties.length === 0}
-	<p>
-		Ton catalogue ne contient encore aucune variété. Ajoutes-en une dans
-		<a href={resolve('/catalogue')}>ton catalogue</a>, puis reviens ici.
-	</p>
-{:else if loaded && locations.length === 0}
+{#if loaded && locations.length === 0}
 	<p>
 		Ce jardin n'a encore aucun emplacement. Crée-en un dans les
 		<a href={resolve('/jardins/[id]/reglages', { id: gardenId })}>réglages du jardin</a>.
 	</p>
 {:else if loaded}
+	<!-- Catalogue vide, ou bouton « + Nouvelle plante » : l'ajout express -->
+	{#if addingPlant || varieties.length === 0}
+		<QuickPlant
+			{varieties}
+			onadded={handleQuickAdded}
+			oncancel={varieties.length > 0 ? () => (addingPlant = false) : undefined}
+		/>
+	{/if}
 	<form onsubmit={handleCreate}>
 		<label>
 			Variété
@@ -135,6 +154,11 @@
 				{/each}
 			</select>
 		</label>
+		{#if !addingPlant && varieties.length > 0}
+			<button type="button" class="secondary small add-button new-plant" onclick={() => (addingPlant = true)}>
+				<Icon name="plus" size={18} /> Nouvelle plante
+			</button>
+		{/if}
 
 		<label>
 			Emplacement
@@ -220,6 +244,10 @@
 		padding: 0.5rem 0.8rem;
 		background: #e1ead9;
 		border-radius: var(--radius);
+	}
+	.new-plant {
+		justify-self: start;
+		margin-top: -0.4rem;
 	}
 	legend {
 		font-weight: 600;

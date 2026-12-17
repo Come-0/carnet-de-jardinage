@@ -985,7 +985,7 @@
 		flex-wrap: wrap;
 	}
 	.zoom button {
-		min-height: 36px;
+		min-height: 44px;
 		min-width: 44px;
 		padding: 0.3rem 0.7rem;
 	}
