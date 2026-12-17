@@ -324,3 +324,57 @@ export function sketchyShape(shape: Shape): Shape {
 		points: sketchyPolygon(corners, Math.min(0.025, size * 0.012), Math.max(0.03, Math.min(0.25, size / 10)))
 	};
 }
+
+// ================================================================
+// Où écrire le nom d'une zone ?
+// ================================================================
+// Une zone peut avoir n'importe quelle forme (un triangle, un L…) : son coin
+// en haut à gauche peut très bien tomber dans la zone voisine. On cherche donc,
+// DANS la zone, les endroits où un texte de w × h tient en entier.
+//
+// La méthode : on pose une grille de points sur le rectangle qui entoure la zone.
+// Pour chaque point, on regarde si le rectangle du texte, centré sur ce point,
+// est dedans (on teste 15 points de ce rectangle : coins, milieux des côtés…).
+// Puis on mesure « l'air » autour : la plus grande marge qu'on peut ajouter
+// autour du texte en restant dans la zone. Plus il y a d'air, plus le nom est
+// au cœur de la zone, donc sans ambiguïté sur la zone qu'il désigne.
+//
+// `inside` dit si un point est dans la région (la zone, ET dans le jardin, ET à l'écran).
+// Renvoie les places possibles, la meilleure d'abord.
+export function labelSpots(
+	inside: (p: Point) => boolean,
+	area: RectShape,
+	w: number,
+	h: number,
+	steps = 12
+): { point: Point; room: number }[] {
+	// Le rectangle du texte agrandi de `pad` tout autour tient-il dans la région ?
+	const fits = (c: Point, pad: number) => {
+		const halfW = w / 2 + pad;
+		const halfH = h / 2 + pad;
+		for (const fx of [-1, -0.5, 0, 0.5, 1]) {
+			for (const fy of [-1, 0, 1]) {
+				if (!inside({ x: c.x + fx * halfW, y: c.y + fy * halfH })) return false;
+			}
+		}
+		return true;
+	};
+	const pads = [0.3, 0.6, 1, 1.5, 2.5, 4].map((k) => k * h); // les marges essayées
+	const middle = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+	const spots: { point: Point; room: number; away: number }[] = [];
+	for (let i = 0; i < steps; i++) {
+		for (let j = 0; j < steps; j++) {
+			const point = { x: area.x + ((i + 0.5) / steps) * area.w, y: area.y + ((j + 0.5) / steps) * area.h };
+			if (!fits(point, 0)) continue; // le texte ne tient même pas : on passe
+			let room = 0;
+			for (const pad of pads) {
+				if (!fits(point, pad)) break;
+				room = pad;
+			}
+			spots.push({ point, room, away: distance(point, middle) });
+		}
+	}
+	// Le plus d'air d'abord ; à air égal, le plus près du milieu de la zone
+	spots.sort((a, b) => b.room - a.room || a.away - b.away);
+	return spots.slice(0, 12).map(({ point, room }) => ({ point, room }));
+}

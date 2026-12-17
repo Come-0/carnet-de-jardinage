@@ -47,6 +47,7 @@
 		sketchyShape,
 		niceScale,
 		fitHand,
+		labelSpots,
 		HAND_CHAR_WIDTH,
 		SNAP,
 		type Shape,
@@ -347,10 +348,13 @@
 	// ================================================================
 	// Les noms, écrits à la main, sans chevauchement
 	// ================================================================
-	// Chaque nom candidat est une « étiquette » (un ou plusieurs morceaux de texte).
-	// On les pose une par une, par ordre d'importance ; une étiquette qui en
-	// toucherait une autre déjà posée n'est pas affichée. De loin, il en reste
-	// peu ; en zoomant, la place grandit et les noms apparaissent.
+	// Chaque nom candidat est une « étiquette » (un ou plusieurs morceaux de texte),
+	// avec une ou plusieurs PLACES possibles, la meilleure d'abord (par exemple :
+	// au-dessus du bac, sinon en dessous). On pose les étiquettes une par une, par
+	// ordre d'importance ; chacune prend la première de ses places qui est visible
+	// en entier et ne touche aucun nom déjà posé. Si aucune ne convient, le nom
+	// n'est pas affiché. De loin, il en reste peu ; en zoomant, la place grandit
+	// et les noms apparaissent.
 	type Label = {
 		key: string;
 		x: number;
@@ -361,41 +365,49 @@
 		cls: string;
 		href?: string; // le nom d'une plante : l'adresse de sa fiche
 	};
-	type Candidate = { priority: number; area: number; parts: Label[] };
+	type Box = { x: number; y: number; w: number; h: number };
+	type Candidate = { priority: number; area: number; options: Label[][] };
 
 	// Le rectangle occupé par un texte, en mètres
-	function boxOf(label: Label) {
+	function boxOf(label: Label): Box {
 		const w = label.text.length * label.size * HAND_CHAR_WIDTH;
 		const x = label.anchor === 'middle' ? label.x - w / 2 : label.anchor === 'end' ? label.x - w : label.x;
 		return { x, y: label.y - label.size * 0.8, w, h: label.size };
+	}
+	// Deux rectangles se touchent-ils (en gardant un écart `gap` entre eux) ?
+	function overlaps(a: Box, b: Box, gap = 0): boolean {
+		return a.x < b.x + b.w + gap && a.x + a.w + gap > b.x && a.y < b.y + b.h + gap && a.y + a.h + gap > b.y;
+	}
+
+	// Le point est-il dans le jardin (son contour s'il est dessiné, sinon le cadre) ?
+	function inGarden(p: Point): boolean {
+		if (shownOutline) return contains({ type: 'polygon', points: shownOutline }, p);
+		return p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= length;
 	}
 
 	const labels = $derived.by(() => {
 		const minSize = px(13); // en dessous, l'écriture manuscrite devient illisible
 		const candidates: Candidate[] = [];
 
-		for (const zone of placedZones) {
-			if (hidden({ kind: 'zones', id: zone.id })) continue;
-			const box = bounds(zone.shape!);
-			const size = fitHand(zone.name, box.w * 0.9, px(22));
-			if (size < minSize) continue;
-			candidates.push({
-				priority: 0,
-				area: 0,
-				parts: [{ key: `z-${zone.id}`, x: box.x + px(6), y: box.y + size * 1.1, size, text: zone.name, anchor: 'start', cls: 'zone-label' }]
-			});
-		}
+		// --- Les bacs et pots : leur nom au-dessus, ou en dessous s'il n'y a pas la place
+		// (un bac collé au haut du jardin : au-dessus, le nom sortirait du plan)
 		for (const location of placedLocations) {
 			if (location.covers_garden || hidden({ kind: 'locations', id: location.id })) continue;
 			const box = bounds(location.shape!);
 			const size = fitHand(location.name, box.w * 1.6, px(19));
 			if (size < minSize) continue;
+			const base = { key: `l-${location.id}`, x: box.x + box.w / 2, size, text: location.name, anchor: 'middle' as const, cls: 'location-label' };
 			candidates.push({
 				priority: sameItem({ kind: 'locations', id: location.id }, selected) ? 1 : 2,
 				area: box.w * box.h,
-				parts: [{ key: `l-${location.id}`, x: box.x + box.w / 2, y: box.y - size * 0.3, size, text: location.name, anchor: 'middle', cls: 'location-label' }]
+				options: [
+					[{ ...base, y: box.y - size * 0.3 }], // au-dessus
+					[{ ...base, y: box.y + box.h + size * 0.95 }] // en dessous
+				]
 			});
 		}
+
+		// --- Les plantes
 		for (const drawing of plantingDrawings) {
 			if (hidden(drawing.item) || hidden({ kind: 'locations', id: drawing.locationId })) continue;
 			// Les cartes donnent déjà les noms
@@ -404,25 +416,16 @@
 			const isSelected = selected?.kind === 'plantings' && drawing.ids.includes(selected.id);
 			const priority = isSelected ? 1 : drawing.status === 'active' ? 3 : 4;
 			if (drawing.shape.type === 'circle' && drawing.ids.length === 1 && drawing.shape.r < px(30)) {
-				// Un petit rond (un pied) : son nom à côté, pas dedans. À droite du point
-				// d'habitude ; à gauche s'il dépasserait du bord droit de l'écran
+				// Un petit rond (un pied) : son nom à côté, pas dedans. À droite du point,
+				// sinon à gauche (près du bord droit de l'écran, par exemple)
 				const size = px(19);
-				const width = drawing.labels[0].length * size * HAND_CHAR_WIDTH;
-				const right = drawing.shape.x + drawing.shape.r + px(4);
-				const flip = right + width > view.x + view.w;
+				const base = { key: `p-${drawing.key}`, y: drawing.shape.y + px(6), size, text: drawing.labels[0], cls: 'planting-label' };
 				candidates.push({
 					priority,
 					area: box.w * box.h,
-					parts: [
-						{
-							key: `p-${drawing.key}`,
-							x: flip ? drawing.shape.x - drawing.shape.r - px(4) : right,
-							y: drawing.shape.y + px(6),
-							size,
-							text: drawing.labels[0],
-							anchor: flip ? 'end' : 'start',
-							cls: 'planting-label'
-						}
+					options: [
+						[{ ...base, x: drawing.shape.x + drawing.shape.r + px(4), anchor: 'start' }],
+						[{ ...base, x: drawing.shape.x - drawing.shape.r - px(4), anchor: 'end' }]
 					]
 				});
 			} else {
@@ -435,34 +438,77 @@
 				candidates.push({
 					priority,
 					area: box.w * box.h,
-					parts: drawing.labels.map((text, i) => ({
-						key: `p-${drawing.key}-${i}`,
-						x: middle.x,
-						y: middle.y + (i - (count - 1) / 2) * size * 1.1 + size * 0.3,
-						size,
-						text,
-						anchor: 'middle' as const,
-						cls: 'planting-label'
-					}))
+					options: [
+						drawing.labels.map((text, i) => ({
+							key: `p-${drawing.key}-${i}`,
+							x: middle.x,
+							y: middle.y + (i - (count - 1) / 2) * size * 1.1 + size * 0.3,
+							size,
+							text,
+							anchor: 'middle' as const,
+							cls: 'planting-label'
+						}))
+					]
 				});
 			}
+		}
+
+		// --- Les zones : leur nom au cœur de la zone (voir labelSpots), là où il n'y a
+		// ni bac, ni plante, ni le nom d'une plante. Les obstacles : les formes posées,
+		// et la place préférée des noms ci-dessus.
+		const obstacles: Box[] = [
+			...placedLocations.filter((l) => !l.covers_garden).map((l) => bounds(l.shape!)),
+			...plantingDrawings.map((d) => bounds(d.shape)),
+			...candidates.map((c) => c.options[0].map(boxOf)).flat()
+		];
+		for (const zone of placedZones) {
+			if (hidden({ kind: 'zones', id: zone.id })) continue;
+			const box = bounds(zone.shape!);
+			// La région où écrire : dans la zone, dans le jardin, et à l'écran
+			const inside = (p: Point) =>
+				p.x > view.x && p.x < view.x + view.w && p.y > view.y && p.y < view.y + view.h &&
+				contains(zone.shape!, p) && inGarden(p);
+			// Une taille confortable d'abord ; plus petite si la zone est étroite
+			const biggest = fitHand(zone.name, box.w * 0.9, px(22));
+			const clear: Label[][] = [];
+			const crowded: Label[][] = [];
+			for (const size of [biggest, biggest * 0.8, biggest * 0.65]) {
+				if (size < minSize) break;
+				const w = zone.name.length * size * HAND_CHAR_WIDTH;
+				for (const spot of labelSpots(inside, box, w, size)) {
+					const label: Label = {
+						key: `z-${zone.id}`,
+						x: spot.point.x,
+						y: spot.point.y + size * 0.3, // ligne de base : le texte est centré sur le point
+						size,
+						text: zone.name,
+						anchor: 'middle',
+						cls: 'zone-label'
+					};
+					// Les places sans obstacle d'abord (avec un peu d'air autour : une
+					// demi-hauteur de lettre), les autres en dernier recours
+					const blocked = obstacles.some((o) => overlaps(boxOf(label), o, size * 0.5));
+					(blocked ? crowded : clear).push([label]);
+				}
+			}
+			candidates.push({ priority: 0, area: 0, options: [...clear, ...crowded] });
 		}
 
 		// Les plus importantes d'abord ; à importance égale, les plus grandes formes
 		candidates.sort((a, b) => a.priority - b.priority || b.area - a.area);
 		const gap = px(3);
-		const placed: { x: number; y: number; w: number; h: number }[] = [];
-		const inView = (b: { x: number; y: number; w: number; h: number }) =>
-			b.x < view.x + view.w && b.x + b.w > view.x && b.y < view.y + view.h && b.y + b.h > view.y;
-		const free = (b: { x: number; y: number; w: number; h: number }) =>
-			!placed.some((o) => b.x < o.x + o.w + gap && b.x + b.w + gap > o.x && b.y < o.y + o.h + gap && b.y + b.h + gap > o.y);
+		const placed: Box[] = [];
+		// Visible en entier : rien ne dépasse du bord de l'écran
+		const inView = (b: Box) =>
+			b.x >= view.x && b.x + b.w <= view.x + view.w && b.y >= view.y && b.y + b.h <= view.y + view.h;
+		const free = (b: Box) => !placed.some((o) => overlaps(b, o, gap));
 		const shown: Label[] = [];
 		for (const candidate of candidates) {
-			const boxes = candidate.parts.map(boxOf);
-			if (!boxes.some(inView)) continue; // hors de l'écran : il ne gêne personne
-			if (!boxes.every(free)) continue; // toucherait un nom déjà posé
-			placed.push(...boxes);
-			shown.push(...candidate.parts);
+			// .find : la première place qui convient (undefined s'il n'y en a aucune)
+			const option = candidate.options.find((parts) => parts.map(boxOf).every((b) => inView(b) && free(b)));
+			if (!option) continue;
+			placed.push(...option.map(boxOf));
+			shown.push(...option);
 		}
 		return shown;
 	});
