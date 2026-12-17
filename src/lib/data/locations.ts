@@ -1,5 +1,6 @@
 // Emplacements d'un jardin : lire, créer, modifier, déplacer.
 import { supabase } from './supabase';
+import { formatNumber } from '#lib/format.ts';
 
 // Les types d'emplacement, tels que la base les stocke
 export type LocationKind = 'ground' | 'raised_bed' | 'pot' | 'other';
@@ -21,8 +22,9 @@ export type GardenLocation = {
 	zone_id: string | null; // zone actuelle, ou null
 	substrate: string | null; // ex. terreau
 	is_mobile: boolean; // un pot qu'on peut déplacer
-	width_cm: number | null; // dimensions facultatives (pot rond : le diamètre dans width_cm)
+	width_cm: number | null; // dimensions facultatives (rond : le diamètre dans width_cm)
 	length_cm: number | null;
+	is_round: boolean; // rond (12_emplacements_ronds.sql) : diamètre dans width_cm, pas de longueur
 	covers_garden: boolean; // la pleine terre de tout le jardin (09_catalogue_graines.sql)
 };
 
@@ -32,13 +34,15 @@ export type GardenLocation = {
 export type NewLocation = Omit<GardenLocation, 'id' | 'covers_garden'>;
 
 // Les colonnes lues pour un emplacement, partagées par les fonctions ci-dessous
-const COLUMNS = 'id, name, kind, zone_id, substrate, is_mobile, width_cm, length_cm, covers_garden';
+const COLUMNS = 'id, name, kind, zone_id, substrate, is_mobile, width_cm, length_cm, is_round, covers_garden';
 
 // Les dimensions en texte : « 120 × 80 cm », « Ø 40 cm » (pot rond), ou ''
-export function sizeText(location: { kind: LocationKind; width_cm: number | null; length_cm: number | null }): string {
+export function sizeText(location: { width_cm: number | null; length_cm: number | null; is_round?: boolean }): string {
 	if (!location.width_cm) return '';
-	if (!location.length_cm) return location.kind === 'pot' ? `Ø ${location.width_cm} cm` : `${location.width_cm} cm`;
-	return `${location.width_cm} × ${location.length_cm} cm`;
+	// Rond : on affiche le rayon, c'est ce qu'on a saisi
+	if (location.is_round) return `rayon ${formatNumber(location.width_cm / 2)} cm`;
+	if (!location.length_cm) return `${formatNumber(location.width_cm)} cm`;
+	return `${formatNumber(location.width_cm)} × ${formatNumber(location.length_cm)} cm`;
 }
 
 // Les emplacements d'un jardin, triés par nom

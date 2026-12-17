@@ -31,8 +31,12 @@
 	let zoneId = $state<string | null>(initial?.zone_id ?? null);
 	let substrate = $state(initial?.substrate ?? '');
 	let isMobile = $state(initial?.is_mobile ?? false);
-	let widthCm = $state<number | null>(initial?.width_cm ?? null);
-	let lengthCm = $state<number | null>(initial?.length_cm ?? null);
+	// La forme : rectangle (largeur × longueur) ou rond (on demande le rayon ;
+	// la base range le diamètre, deux fois le rayon, dans width_cm)
+	let round = $state(initial?.is_round ?? false);
+	let widthCm = $state<number | null>(initial?.is_round ? null : (initial?.width_cm ?? null));
+	let lengthCm = $state<number | null>(initial?.is_round ? null : (initial?.length_cm ?? null));
+	let radiusCm = $state<number | null>(initial?.is_round && initial.width_cm ? initial.width_cm / 2 : null);
 	let coversGarden = $state(initial?.covers_garden ?? false);
 	let busy = $state(false);
 
@@ -50,9 +54,11 @@
 				zone_id: zoneId,
 				substrate: substrate.trim() || null,
 				is_mobile: isMobile,
-				// Une case nombre vidée peut donner undefined ou 0 : on range null
-				width_cm: widthCm || null,
-				length_cm: lengthCm || null
+				// Une case nombre vidée peut donner undefined ou 0 : on range null.
+				// Rond : le diamètre (2 × rayon) dans width_cm, pas de longueur
+				width_cm: round ? (radiusCm ? radiusCm * 2 : null) : widthCm || null,
+				length_cm: round ? null : lengthCm || null,
+				is_round: round
 			}, kind === 'ground' && coversGarden);
 			if (!initial) {
 				name = '';
@@ -62,6 +68,8 @@
 				isMobile = false;
 				widthCm = null;
 				lengthCm = null;
+				radiusCm = null;
+				round = false;
 				coversGarden = false;
 			}
 		} catch {
@@ -117,19 +125,31 @@
 	{#if !(kind === 'ground' && coversGarden)}
 		<fieldset>
 			<legend>Dimensions (facultatives)</legend>
-			<div class="size">
-				<label>
-					{kind === 'pot' ? 'Largeur ou diamètre' : 'Largeur'}, cm
-					<input type="number" min="1" step="any" bind:value={widthCm} />
-				</label>
-				<label>
-					Longueur, cm
-					<input type="number" min="1" step="any" bind:value={lengthCm} />
-				</label>
+			<!-- Deux boutons radio : un seul choix possible, rectangle ou rond -->
+			<div class="shape-choice">
+				<label class="inline"><input type="radio" name="forme" value={false} bind:group={round} /> Rectangle</label>
+				<label class="inline"><input type="radio" name="forme" value={true} bind:group={round} /> Rond</label>
 			</div>
-			{#if kind === 'pot'}
-				<p class="hint">Pot rond : le diamètre seul, longueur vide.</p>
+			{#if round}
+				<div class="size">
+					<label>
+						Rayon, cm
+						<input type="number" min="1" step="any" inputmode="decimal" bind:value={radiusCm} />
+					</label>
+				</div>
+			{:else}
+				<div class="size">
+					<label>
+						Largeur, cm
+						<input type="number" min="1" step="any" inputmode="decimal" bind:value={widthCm} />
+					</label>
+					<label>
+						Longueur, cm
+						<input type="number" min="1" step="any" inputmode="decimal" bind:value={lengthCm} />
+					</label>
+				</div>
 			{/if}
+			<p class="hint">Avec les dimensions, le plan peut poser l'emplacement directement à sa taille.</p>
 		</fieldset>
 	{/if}
 	<label>
@@ -144,6 +164,23 @@
 </form>
 
 <style>
+	.shape-choice {
+		display: flex;
+		gap: 1.25rem;
+		margin-bottom: 0.4rem;
+	}
+	/* Un bouton radio et son texte sur la même ligne, assez hauts pour le doigt */
+	.inline {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-height: 44px;
+		font-weight: normal;
+	}
+	.inline input {
+		width: 1.2rem;
+		height: 1.2rem;
+	}
 	fieldset {
 		border: none;
 		padding: 0;

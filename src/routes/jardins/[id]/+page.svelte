@@ -58,6 +58,11 @@
 	// Le mode édition démarre tout seul si l'adresse se termine par ?modifier=1
 	let editing = $state(page.url.searchParams.get('modifier') === '1');
 	let drawAs = $state<'rect' | 'circle' | 'polygon'>('rect');
+	// Pour un emplacement : le poser à ses dimensions déclarées ('declared'), ou
+	// tracer librement un rectangle ou un cercle
+	let locationMode = $state<'declared' | 'rect' | 'circle'>('rect');
+	// Posé à ses dimensions : tourné d'un quart de tour (largeur et longueur échangées) ?
+	let rotated = $state(false);
 	// La forme sur laquelle la vue se centre. On en met toujours une COPIE ({ ...forme }) :
 	// un nouvel objet, pour que le plan zoome même si c'est la même forme qu'avant.
 	let focus = $state<Shape | null>(null);
@@ -133,37 +138,76 @@
 		selectedZone?.shape ?? selectedLocation?.shape ?? selectedPlanting?.shape ?? null
 	);
 	// Les dimensions déclarées de l'emplacement choisi, en mètres (null si absentes).
-	// Sans longueur, on suppose un carré (ou le diamètre d'un pot rond).
+	// Rond : diamètre dans width_cm. Rectangle sans longueur : un carré.
 	const declaredWidth = $derived(selectedLocation?.width_cm ? selectedLocation.width_cm / 100 : null);
 	const declaredLength = $derived(
 		selectedLocation?.length_cm ? selectedLocation.length_cm / 100 : declaredWidth
 	);
+	const isRound = $derived(selectedLocation?.is_round ?? false);
+
+	// La forme tracée par le plan : pour un emplacement, selon le mode choisi
+	// (à ses dimensions : rond ou rectangle selon sa fiche)
+	const planDrawAs = $derived(
+		selectedLocation
+			? locationMode === 'declared'
+				? isRound
+					? 'circle'
+					: 'rect'
+				: locationMode
+			: drawAs
+	);
+
+	// L'emplacement à ses dimensions, centré sur un point (tourné si demandé)
+	function declaredShapeAt(p: Point): Shape | null {
+		if (!declaredWidth || !declaredLength) return null;
+		if (isRound) return { type: 'circle', x: p.x, y: p.y, r: declaredWidth / 2 };
+		const w = rotated ? declaredLength : declaredWidth;
+		const h = rotated ? declaredWidth : declaredLength;
+		return { type: 'rect', x: tidy(p.x - w / 2), y: tidy(p.y - h / 2), w, h };
+	}
 
 	// En édition, ce qu'un simple clic pose, centré sur le point cliqué :
 	// un pied (rond de 20 cm) pour une plantation ; pour un emplacement, sa forme à
-	// ses dimensions déclarées, ou un pot de 40 cm ; rien pour une zone.
-	// C'est une fonction (point → forme) que le plan appellera au clic.
+	// ses dimensions (mode « À ses dimensions »), ou un rond de 40 cm (mode Cercle) ;
+	// rien pour une zone. C'est une fonction (point → forme) que le plan appellera au clic.
 	const clickShape = $derived.by(() => {
 		if (selectedPlanting) {
 			return (p: Point): Shape => ({ type: 'circle', x: p.x, y: p.y, r: 0.1 });
 		}
-		if (selectedLocation && drawAs === 'circle') {
-			const r = declaredWidth ? declaredWidth / 2 : 0.2;
-			return (p: Point): Shape => ({ type: 'circle', x: p.x, y: p.y, r });
+		if (selectedLocation && locationMode === 'declared' && declaredWidth) {
+			return (p: Point): Shape => declaredShapeAt(p)!;
 		}
-		if (selectedLocation && declaredWidth && declaredLength) {
-			const w = declaredWidth;
-			const h = declaredLength;
-			return (p: Point): Shape => ({ type: 'rect', x: tidy(p.x - w / 2), y: tidy(p.y - h / 2), w, h });
+		if (selectedLocation && locationMode === 'circle') {
+			return (p: Point): Shape => ({ type: 'circle', x: p.x, y: p.y, r: 0.2 });
 		}
 		return null;
 	});
 
-	// Les dimensions déclarées, en texte : « 120 × 80 cm », « Ø 40 cm »
+	// Les dimensions déclarées, en texte : « 120 × 80 cm » (ou « 80 × 120 cm »
+	// une fois tourné), « rayon 20 cm »
 	function declaredSize(location: PlanLocation): string {
 		if (!location.width_cm) return '';
-		if (drawAs === 'circle') return `Ø ${formatNumber(location.width_cm)} cm`;
-		return `${formatNumber(location.width_cm)} × ${formatNumber(location.length_cm ?? location.width_cm)} cm`;
+		if (location.is_round) return `rayon ${formatNumber(location.width_cm / 2)} cm`;
+		const w = location.width_cm;
+		const l = location.length_cm ?? location.width_cm;
+		return rotated ? `${formatNumber(l)} × ${formatNumber(w)} cm` : `${formatNumber(w)} × ${formatNumber(l)} cm`;
+	}
+
+	// Un quart de tour : l'emplacement déjà posé tourne autour de son centre
+	// (largeur et longueur échangées) ; sinon, le prochain posé le sera tourné
+	async function rotateQuarter() {
+		rotated = !rotated;
+		const shape = selectedLocation?.shape;
+		if (selectedLocation && shape?.type === 'rect') {
+			const middle = center(shape);
+			await storeShape('locations', selectedLocation.id, {
+				type: 'rect',
+				x: tidy(middle.x - shape.h / 2),
+				y: tidy(middle.y - shape.w / 2),
+				w: shape.h,
+				h: shape.w
+			});
+		}
 	}
 
 	// Choisir un élément (depuis le menu ou en touchant le plan)
@@ -177,7 +221,14 @@
 		const location = plan?.locations.find((l) => `locations:${l.id}` === key);
 		const zone = plan?.zones.find((z) => `zones:${z.id}` === key);
 		if (location) {
-			drawAs = location.shape?.type === 'circle' ? 'circle' : location.shape ? 'rect' : location.kind === 'pot' ? 'circle' : 'rect';
+			rotated = false;
+			// Dimensions connues : on le pose à sa taille ; sinon la forme qu'il a déjà,
+			// ou un cercle pour un pot, un rectangle pour le reste
+			locationMode = location.width_cm
+				? 'declared'
+				: location.shape?.type === 'circle' || (!location.shape && location.kind === 'pot')
+					? 'circle'
+					: 'rect';
 		} else if (zone) {
 			drawAs = zone.shape?.type === 'rect' ? 'rect' : 'polygon';
 			// Une zone pas encore placée : on commence tout de suite son tracé point par point
@@ -514,34 +565,44 @@
 				{#if selectedLocation}
 					<fieldset>
 						<legend>Forme</legend>
-						<label class="inline"><input type="radio" value="rect" bind:group={drawAs} /> Rectangle</label>
-						<label class="inline"><input type="radio" value="circle" bind:group={drawAs} /> Cercle</label>
+						{#if selectedLocation.width_cm}
+							<label class="inline">
+								<input type="radio" value="declared" bind:group={locationMode} /> À ses dimensions ({declaredSize(selectedLocation)})
+							</label>
+						{/if}
+						<label class="inline"><input type="radio" value="rect" bind:group={locationMode} /> Rectangle</label>
+						<label class="inline"><input type="radio" value="circle" bind:group={locationMode} /> Cercle</label>
 					</fieldset>
 				{/if}
 				<p class="hint">
 					{#if selectedPlanting}
 						Clique là où la plante est (un rond de 20 cm), ou glisse pour tracer un rang.
+					{:else if selectedLocation && locationMode === 'declared'}
+						Touche le plan là où il se trouve : « {selectedLocation.name} » s'y pose à ses dimensions.
 					{:else if selectedZone?.shape?.type === 'polygon' && drawAs === 'polygon'}
 						Tire un rond blanc pour déplacer un angle, un petit rond rouge pour en ajouter un ; glisse
 						l'intérieur pour déplacer la zone.
-					{:else if drawAs === 'circle'}
+					{:else if planDrawAs === 'circle'}
 						Appuie au centre et glisse jusqu'au bord.
-						{#if selectedLocation}Un simple clic pose un pot de {declaredWidth ? declaredSize(selectedLocation) : 'Ø 40 cm'}.{/if}
+						{#if selectedLocation}Un simple clic pose un rond de 40 cm de diamètre.{/if}
 					{:else}
 						Glisse d'un coin à l'autre pour tracer le rectangle.
-						{#if selectedLocation && declaredWidth}
-							Un simple clic pose « {selectedLocation.name} » à ses dimensions ({declaredSize(selectedLocation)}).
-						{/if}
 					{/if}
 					{#if selectedShape && selectedShape.type !== 'polygon'}
 						Pour le déplacer, fais glisser la forme rouge ; pour changer sa taille, tire un rond blanc.
 					{/if}
 				</p>
-				{#if selectedShape}
+				{#if selectedShape || (selectedLocation && locationMode === 'declared' && !isRound)}
 					<div class="buttons">
-						<button type="button" class="secondary" onclick={() => storeShape(selected.kind as PlanItemKind, selected.id, null)}>
-							Retirer du plan
-						</button>
+						<!-- Un quart de tour : pour un rectangle déjà posé, ou à poser à ses dimensions -->
+						{#if selectedLocation && !isRound && (selectedShape?.type === 'rect' || (!selectedShape && locationMode === 'declared'))}
+							<button type="button" class="secondary" onclick={rotateQuarter}>↻ Tourner de 90°</button>
+						{/if}
+						{#if selectedShape}
+							<button type="button" class="secondary" onclick={() => storeShape(selected.kind as PlanItemKind, selected.id, null)}>
+								Retirer du plan
+							</button>
+						{/if}
 					</div>
 				{/if}
 			{:else}
@@ -583,7 +644,7 @@
 				plantings={plan.plantings}
 				{selected}
 				{editing}
-				{drawAs}
+				drawAs={planDrawAs}
 				{clickShape}
 				{focus}
 				{polygonDraft}

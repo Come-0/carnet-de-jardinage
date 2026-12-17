@@ -24,6 +24,7 @@ export type PlanLocation = {
 	is_mobile: boolean;
 	width_cm: number | null; // dimensions déclarées (08_ameliorations.sql), facultatives
 	length_cm: number | null;
+	is_round: boolean; // rond : diamètre dans width_cm (12_emplacements_ronds.sql)
 	covers_garden: boolean; // la pleine terre de tout le jardin : pas de forme, c'est le terrain
 	shape: Shape | null;
 };
@@ -69,7 +70,7 @@ export async function loadPlan(gardenId: string): Promise<GardenPlanData> {
 		supabase.from('zones').select('id, name, exposure, shape').eq('garden_id', gardenId).order('name'),
 		supabase
 			.from('locations')
-			.select('id, name, kind, zone_id, is_mobile, width_cm, length_cm, covers_garden, shape')
+			.select('id, name, kind, zone_id, is_mobile, width_cm, length_cm, is_round, covers_garden, shape')
 			.eq('garden_id', gardenId)
 			.order('name'),
 		supabase
