@@ -13,6 +13,13 @@
 	import { today } from '#lib/format.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import NewGardenForm from '#lib/components/NewGardenForm.svelte';
+	import { theme, setTheme, type ThemeChoice } from '#lib/theme.svelte.ts';
+
+	const themeChoices: { value: ThemeChoice; label: string }[] = [
+		{ value: 'auto', label: 'Automatique' },
+		{ value: 'light', label: 'Clair' },
+		{ value: 'dark', label: 'Sombre' }
+	];
 
 	const gardenId = $derived(currentGardenId());
 	const garden = $derived(myGardens.list.find((g) => g.id === gardenId));
@@ -113,6 +120,27 @@
 <button type="button" class="add-button" onclick={handleExport} disabled={exportBusy}>
 	<Icon name="download" size={18} /> Télécharger mes données
 </button>
+
+<h2>Apparence</h2>
+<!--
+	Trois boutons radio présentés en bulles : un seul choix à la fois.
+	« Automatique » suit le réglage du téléphone ou de l'ordinateur.
+-->
+<div class="pills" role="radiogroup" aria-label="Thème">
+	{#each themeChoices as choice (choice.value)}
+		<label class="pill" class:active={theme.choice === choice.value}>
+			<input
+				type="radio"
+				name="theme"
+				class="sr-only"
+				value={choice.value}
+				checked={theme.choice === choice.value}
+				onchange={() => setTheme(choice.value)}
+			/>
+			{choice.label}
+		</label>
+	{/each}
+</div>
 
 <h2>Compte</h2>
 <p class="account"><Icon name="user" /> {session.user?.email}</p>

@@ -126,7 +126,7 @@
 		text-decoration: none;
 	}
 	.segmented a.active {
-		color: white;
-		background: var(--accent);
+		color: var(--on-accent);
+		background: var(--accent-fill);
 	}
 </style>

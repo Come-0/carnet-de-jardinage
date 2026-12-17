@@ -433,17 +433,17 @@
 		border-radius: 999px;
 	}
 	.fact {
-		background: #ece6d6;
+		background: var(--chip-bg);
 		color: var(--ink);
 	}
 	.tag {
-		background: #e1ead9;
+		background: var(--note-bg);
 		color: var(--accent);
 	}
 	.danger-tag {
 		font-size: 0.8rem;
 		font-weight: 700;
-		color: #a32a14;
+		color: var(--danger);
 	}
 
 	.delete-row {

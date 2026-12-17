@@ -83,7 +83,7 @@
 		gap: 0.1rem;
 		min-width: 64px;
 		min-height: 52px;
-		color: #3d2e1e;
+		color: var(--nav-ink);
 		font-size: 0.75rem;
 		font-weight: 600;
 		text-decoration: none;
@@ -119,7 +119,7 @@
 			justify-content: flex-start;
 			gap: 0.75rem;
 			padding: 1.25rem 0;
-			border-right: 1px solid #a5835a;
+			border-right: 1px solid var(--nav-edge);
 		}
 		.add {
 			order: -1; /* le « + » passe en tête de colonne */

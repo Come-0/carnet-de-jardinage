@@ -47,9 +47,9 @@
 		min-height: 48px;
 		margin: 0 0 0.75rem;
 		padding: 0.4rem 0.9rem;
-		color: #6b4b06;
-		background: #f8e8c2;
-		border: 1px solid #e3c77f;
+		color: var(--warn-ink);
+		background: var(--warn-bg);
+		border: 1px solid var(--warn-border);
 		border-radius: var(--radius);
 		font-weight: 600;
 		text-decoration: none;

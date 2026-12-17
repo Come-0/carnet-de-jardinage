@@ -77,7 +77,7 @@
 		z-index: 40;
 		min-height: 0;
 		padding: 0;
-		background: rgb(0 0 0 / 0.35);
+		background: var(--overlay);
 		border-radius: 0;
 		cursor: default;
 	}

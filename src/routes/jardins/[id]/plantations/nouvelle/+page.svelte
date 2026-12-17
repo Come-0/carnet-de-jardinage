@@ -242,7 +242,7 @@
 	}
 	.seed-note {
 		padding: 0.5rem 0.8rem;
-		background: #e1ead9;
+		background: var(--note-bg);
 		border-radius: var(--radius);
 	}
 	.new-plant {

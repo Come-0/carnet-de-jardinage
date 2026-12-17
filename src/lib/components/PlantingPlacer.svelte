@@ -191,7 +191,7 @@
 		margin: 0 0 0.4rem;
 	}
 	.warning {
-		color: #b3361f;
+		color: var(--selected);
 		font-weight: 600;
 	}
 </style>

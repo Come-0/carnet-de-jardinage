@@ -10,6 +10,14 @@
 		<link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />
 		<!-- L'icône utilisée par l'iPhone quand on ajoute l'appli à l'écran d'accueil -->
 		<link rel="apple-touch-icon" href="%sveltekit.assets%/icons/apple-touch-icon.png" />
+		<script>
+			// Le thème choisi dans « Plus » (voir theme.svelte.ts), posé avant
+			// l'affichage pour éviter un éclair de page claire en mode sombre
+			try {
+				var theme = localStorage.getItem('carnet.theme');
+				if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+			} catch (e) {}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

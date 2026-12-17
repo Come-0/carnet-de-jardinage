@@ -72,9 +72,9 @@
 		font-size: 0.9rem;
 	}
 	.chip.on {
-		background: var(--accent);
+		background: var(--accent-fill);
 		border-color: var(--accent);
-		color: white;
+		color: var(--on-accent);
 	}
 	.new {
 		display: flex;

@@ -197,10 +197,11 @@
 	);
 	// Les hachures de chaque sorte d'emplacement : couleur du fond et du trait
 	const hatches = [
-		{ kind: 'raised_bed', paper: '#dcc39a', line: '#a9855a' }, // bac : bois, kraft
-		{ kind: 'pot', paper: '#e0a982', line: '#b3734c' }, // pot : terre cuite
-		{ kind: 'ground', paper: '#e3d3b2', line: '#bca27a' }, // coin de pleine terre
-		{ kind: 'other', paper: '#ddd5c6', line: '#b0a693' }
+		// (des variables CSS, qui changent en mode sombre : voir app.css)
+		{ kind: 'raised_bed', paper: 'var(--hatch-bed)', line: 'var(--hatch-bed-line)' }, // bac : bois, kraft
+		{ kind: 'pot', paper: 'var(--hatch-pot)', line: 'var(--hatch-pot-line)' }, // pot : terre cuite
+		{ kind: 'ground', paper: 'var(--hatch-ground)', line: 'var(--hatch-ground-line)' }, // coin de pleine terre
+		{ kind: 'other', paper: 'var(--hatch-other)', line: 'var(--hatch-other-line)' }
 	];
 
 	// La pleine terre de tout le jardin : c'est le terrain lui-même (pas de forme à elle)
@@ -370,13 +371,13 @@
 	}
 
 	const labels = $derived.by(() => {
-		const minSize = px(11); // en dessous, l'écriture manuscrite devient illisible
+		const minSize = px(13); // en dessous, l'écriture manuscrite devient illisible
 		const candidates: Candidate[] = [];
 
 		for (const zone of placedZones) {
 			if (hidden({ kind: 'zones', id: zone.id })) continue;
 			const box = bounds(zone.shape!);
-			const size = fitHand(zone.name, box.w * 0.9, px(19));
+			const size = fitHand(zone.name, box.w * 0.9, px(22));
 			if (size < minSize) continue;
 			candidates.push({
 				priority: 0,
@@ -387,7 +388,7 @@
 		for (const location of placedLocations) {
 			if (location.covers_garden || hidden({ kind: 'locations', id: location.id })) continue;
 			const box = bounds(location.shape!);
-			const size = fitHand(location.name, box.w * 1.6, px(16));
+			const size = fitHand(location.name, box.w * 1.6, px(19));
 			if (size < minSize) continue;
 			candidates.push({
 				priority: sameItem({ kind: 'locations', id: location.id }, selected) ? 1 : 2,
@@ -405,7 +406,7 @@
 			if (drawing.shape.type === 'circle' && drawing.ids.length === 1 && drawing.shape.r < px(30)) {
 				// Un petit rond (un pied) : son nom à côté, pas dedans. À droite du point
 				// d'habitude ; à gauche s'il dépasserait du bord droit de l'écran
-				const size = px(16);
+				const size = px(19);
 				const width = drawing.labels[0].length * size * HAND_CHAR_WIDTH;
 				const right = drawing.shape.x + drawing.shape.r + px(4);
 				const flip = right + width > view.x + view.w;
@@ -416,7 +417,7 @@
 						{
 							key: `p-${drawing.key}`,
 							x: flip ? drawing.shape.x - drawing.shape.r - px(4) : right,
-							y: drawing.shape.y + px(5),
+							y: drawing.shape.y + px(6),
 							size,
 							text: drawing.labels[0],
 							anchor: flip ? 'end' : 'start',
@@ -428,7 +429,7 @@
 				// Dans la forme : une ligne par plante, assez petit pour tenir en largeur et en hauteur
 				const longest = drawing.labels.reduce((a, b) => (b.length > a.length ? b : a), '');
 				const count = drawing.labels.length;
-				const size = Math.min(fitHand(longest, box.w * 0.92, px(16)), (box.h * 0.9) / (count * 1.1));
+				const size = Math.min(fitHand(longest, box.w * 0.92, px(19)), (box.h * 0.9) / (count * 1.1));
 				if (size < minSize) continue;
 				const middle = center(drawing.shape);
 				candidates.push({
@@ -1047,8 +1048,9 @@
 						height="0.12"
 						patternTransform="rotate(45)"
 					>
-						<rect width="0.12" height="0.12" fill={hatch.paper} class="hatch" />
-						<line x1="0" y1="0" x2="0" y2="0.12" stroke={hatch.line} stroke-width="0.03" class="hatch" />
+						<!-- style= et non fill= : seul le CSS comprend var(--…) -->
+						<rect width="0.12" height="0.12" style="fill: {hatch.paper}" class="hatch" />
+						<line x1="0" y1="0" x2="0" y2="0.12" style="stroke: {hatch.line}" stroke-width="0.03" class="hatch" />
 					</pattern>
 				{/each}
 			</defs>
@@ -1177,7 +1179,7 @@
 					<text
 						x={box.x + box.w}
 						y={box.y + px(4)}
-						font-size={px(13)}
+						font-size={px(15)}
 						stroke-width={px(3)}
 						class="toxic">⚠</text
 					>
@@ -1215,7 +1217,7 @@
 						<text
 							x={card.x + card.size / 2}
 							y={card.y + card.size + card.size * (CARD_RATIO - 1) * 0.62}
-							font-size={fitHand(card.label, card.size * 0.92, card.size * 0.17)}
+							font-size={fitHand(card.label, card.size * 0.92, card.size * 0.19)}
 							data-href={plantHref?.(card.id)}
 							class="card-label"
 							class:link={plantHref}>{card.label}</text
@@ -1299,8 +1301,8 @@
 		padding: 0.3rem 0.7rem;
 	}
 	.zoom .mode.on {
-		background: var(--accent);
-		color: white;
+		background: var(--accent-fill);
+		color: var(--on-accent);
 	}
 
 	/* .drawing : le grand dessin du plan (pas la petite flèche du nord) */
@@ -1313,7 +1315,7 @@
 		height: auto;
 		max-height: 75vh; /* sur ordinateur, le plan entier tient à l'écran */
 		background: var(--card); /* une feuille crème posée sur le kraft */
-		border: 1px solid #d8c9ac;
+		border: 1px solid var(--sheet-border);
 		border-radius: var(--radius);
 		box-shadow: var(--sheet-shadow);
 		user-select: none; /* pas de sélection de texte en glissant */
@@ -1349,31 +1351,31 @@
 	}
 
 	.ground {
-		fill: #f7efdc;
+		fill: var(--plan-ground);
 		stroke: none;
 	}
 	/* La grille et le trait du contour sont du décor : pointer-events: none laisse
 	   passer les touchers jusqu'à la zone ou au terrain qui est dessous */
 	.grid {
-		stroke: #ddd6c6;
+		stroke: var(--plan-grid);
 		stroke-width: 0.5;
 		pointer-events: none;
 	}
 	.limit {
 		fill: none;
-		stroke: #6b5a43;
+		stroke: var(--plan-pencil);
 		stroke-width: 2;
 		pointer-events: none;
 	}
 	/* Hors édition : un trait d'encre brune, aux angles arrondis */
 	.limit.ink {
-		stroke: #4a3826;
+		stroke: var(--plan-ink);
 		stroke-width: 2.4;
 		stroke-linejoin: round;
 	}
 	.magnet {
 		fill: none;
-		stroke: #2f8a3a;
+		stroke: var(--plan-magnet);
 		stroke-width: 3;
 		pointer-events: none;
 	}
@@ -1385,26 +1387,26 @@
 		fill-opacity: 0.75;
 	}
 	svg.drawing.editing .zone {
-		stroke: #bdb39c;
+		stroke: var(--plan-grid-strong);
 		stroke-width: 1;
 		fill-opacity: 1;
 	}
 	.zone.sun {
-		fill: #f3d98f;
+		fill: var(--zone-sun);
 	}
 	.zone.part_shade {
-		fill: #cfdcae;
+		fill: var(--zone-part);
 	}
 	.zone.shade {
-		fill: #adc8bb;
+		fill: var(--zone-shade);
 	}
 	.zone.none {
-		fill: #e5dac2;
+		fill: var(--zone-none);
 	}
 
 	/* Emplacements : hachurés (le motif est donné par drawShape), trait d'encre */
 	.location {
-		stroke: #6b5236;
+		stroke: var(--plan-ink);
 		stroke-width: 1.2;
 	}
 
@@ -1414,24 +1416,24 @@
 		stroke-width: 1;
 	}
 	.planting.active {
-		fill: rgba(46, 91, 56, 0.55);
+		fill: var(--plant-fill);
 	}
 	.planting.planned {
-		fill: rgba(46, 91, 56, 0.15);
+		fill: var(--plant-fill-planned);
 		stroke-dasharray: 4 3;
 		stroke-width: 1.5;
 	}
 
 	/* L'élément choisi, bien visible */
 	.selected {
-		stroke: #b3361f;
+		stroke: var(--selected);
 		stroke-width: 3;
 	}
 
 	/* Le brouillon pendant un geste */
 	.draft {
-		fill: rgba(179, 54, 31, 0.15);
-		stroke: #b3361f;
+		fill: var(--selected-fill);
+		stroke: var(--selected);
 		stroke-width: 2;
 		stroke-dasharray: 5 3;
 		pointer-events: none;
@@ -1439,20 +1441,20 @@
 
 	/* Les poignées : ronds blancs cerclés de rouge */
 	.handle {
-		fill: white;
-		stroke: #b3361f;
+		fill: var(--card);
+		stroke: var(--selected);
 		stroke-width: 2;
 	}
 	.handle.middle {
-		fill: #b3361f;
+		fill: var(--selected);
 		opacity: 0.6;
 	}
 	.handle.first {
-		fill: #f4d8d2; /* le premier point du contour : cliquer dessus ferme le contour */
+		fill: var(--selected-soft); /* le premier point du contour : cliquer dessus ferme le contour */
 	}
 	.outline-draft {
 		fill: none;
-		stroke: #b3361f;
+		stroke: var(--selected);
 		stroke-width: 2;
 		stroke-dasharray: 6 4;
 	}
@@ -1468,18 +1470,18 @@
 	.card-label {
 		font-family: var(--font-title);
 		font-weight: 700;
-		stroke: rgba(255, 250, 241, 0.9);
+		stroke: var(--plan-halo);
 		stroke-linejoin: round;
 		paint-order: stroke;
 	}
 	.zone-label {
-		fill: #6b5a43;
+		fill: var(--plan-pencil);
 	}
 	.location-label {
-		fill: #4a3826;
+		fill: var(--plan-ink);
 	}
 	.planting-label {
-		fill: #22331f;
+		fill: var(--plan-label);
 	}
 	.thumb {
 		pointer-events: none; /* un toucher sur la photo atteint la plantation dessous */
@@ -1494,20 +1496,20 @@
 	.toxic {
 		text-anchor: middle;
 		fill: var(--danger);
-		stroke: #fffaf1;
+		stroke: var(--card);
 		stroke-linejoin: round;
 		paint-order: stroke;
 	}
 
 	/* Les photos autour d'un bac : des polaroïds, reliés aux plantes par un trait */
 	.leader {
-		stroke: #4a3826;
+		stroke: var(--plan-ink);
 		stroke-width: 1.2;
 		stroke-dasharray: 4 3;
 		pointer-events: none;
 	}
 	.leader-dot {
-		fill: #4a3826;
+		fill: var(--plan-ink);
 		pointer-events: none;
 	}
 	.card {
@@ -1516,16 +1518,16 @@
 		filter: drop-shadow(0 1px 2px rgb(60 40 20 / 0.3));
 	}
 	.card-paper {
-		fill: #fffdf7;
-		stroke: #cdbb9a;
+		fill: var(--polaroid);
+		stroke: var(--polaroid-edge);
 		stroke-width: 1;
 	}
 	.card-paper.chosen {
-		stroke: #b3361f;
+		stroke: var(--selected);
 		stroke-width: 3;
 	}
 	.card-empty {
-		fill: #efe6d4;
+		fill: var(--polaroid-empty);
 	}
 	.card-none {
 		text-anchor: middle;
@@ -1533,7 +1535,7 @@
 	}
 	.card-label {
 		text-anchor: middle;
-		fill: #2a251f;
+		fill: var(--ink);
 		stroke: none;
 	}
 
@@ -1550,7 +1552,7 @@
 		align-items: flex-end;
 		gap: 1px;
 		padding: 2px 4px;
-		background: rgb(255 250 241 / 0.8);
+		background: var(--plan-halo);
 		border-radius: 4px;
 		pointer-events: none;
 	}
@@ -1558,13 +1560,13 @@
 	.scale-bar {
 		display: block;
 		height: 6px;
-		border: 2px solid #4a3826;
+		border: 2px solid var(--plan-ink);
 		border-top: none;
 	}
 	.scale-text {
 		font-size: 0.8rem;
 		font-weight: 600;
-		color: #4a3826;
+		color: var(--plan-ink);
 	}
 	.north {
 		position: relative; /* le « N » se place par rapport à elle */
@@ -1581,11 +1583,11 @@
 		top: 9px;
 	}
 	.needle {
-		fill: #4a3826;
+		fill: var(--plan-ink);
 	}
 	.needle-tail {
-		fill: #fffaf1;
-		stroke: #4a3826;
+		fill: var(--card);
+		stroke: var(--plan-ink);
 		stroke-width: 1;
 	}
 	.north-letter {
@@ -1594,14 +1596,14 @@
 		font-family: var(--font-title);
 		font-size: 1.15rem;
 		font-weight: 700;
-		color: #4a3826;
+		color: var(--plan-ink);
 		line-height: 1;
 	}
 	.length {
 		text-anchor: middle;
 		font-weight: 700;
-		fill: #b3361f;
-		stroke: white;
+		fill: var(--selected);
+		stroke: var(--card);
 		stroke-linejoin: round;
 		paint-order: stroke; /* le liseré blanc d'abord, le texte rouge par-dessus */
 	}

@@ -7,27 +7,94 @@
 
 	Les couleurs, polices et arrondis sont des « variables CSS » (--nom),
 	définies une fois dans :root puis réutilisées partout avec var(--nom).
-	Contrastes vérifiés : au moins 4,5:1 pour le texte (norme WCAG AA).
+	Contrastes vérifiés : au moins 4,5:1 pour le texte (norme WCAG AA), en
+	clair comme en sombre.
 */
 :root {
-	--paper: #f2ebdd; /* fond de page, papier kraft clair */
-	--card: #fffaf1; /* fond des formulaires et des listes : une feuille posée dessus */
-	--ink: #2a251f; /* texte, brun très foncé */
-	--title-ink: #4a3826; /* encre des titres manuscrits */
-	--muted: #665c4d; /* texte secondaire */
-	--accent: #2e5b38; /* vert des liens et des boutons */
-	--border: #c9b99c; /* traits et bordures */
-	--kraft: #b8966a; /* couverture : barre du bas, traits sous les titres */
+	/*
+		Chaque couleur a deux valeurs : light-dark(clair, sombre). Le navigateur
+		choisit selon color-scheme : le réglage du téléphone ou de l'ordinateur
+		(« light dark » : il suit le système), ou le choix fait dans « Plus »
+		(data-theme sur <html>, voir app.html et theme.svelte.ts).
+		color-scheme règle aussi les cases, menus et calendriers du navigateur.
+	*/
+	color-scheme: light dark;
+	--paper: light-dark(#f2ebdd, #1c1814); /* fond de page : kraft clair, ou carton sombre */
+	--card: light-dark(#fffaf1, #27221c); /* fond des formulaires et des listes : une feuille posée dessus */
+	--card-hover: light-dark(#f6efe1, #312a22);
+	--sheet-border: light-dark(#d8c9ac, #3f362b); /* le bord des feuilles */
+	--ink: light-dark(#2a251f, #ece3d4); /* texte */
+	--title-ink: light-dark(#4a3826, #e3c9a0); /* encre des titres manuscrits */
+	--muted: light-dark(#665c4d, #b3a691); /* texte secondaire */
+	--accent: light-dark(#2e5b38, #93cb9d); /* vert des liens et des contours de boutons */
+	--accent-fill: light-dark(#2e5b38, #3f7d4d); /* vert du fond des boutons */
+	--on-accent: #ffffff; /* texte sur un fond vert */
+	--border: light-dark(#c9b99c, #4a4034); /* traits et bordures */
+	--kraft: light-dark(#b8966a, #5a4630); /* couverture : barre du bas, traits sous les titres */
+	--nav-ink: light-dark(#3d2e1e, #eadcc4); /* texte de la barre du bas */
+	--nav-edge: light-dark(#a5835a, #6e5a40);
+	--danger: light-dark(#a32a14, #ff8f78); /* rouge des suppressions (texte, bordures) */
+	--danger-fill: light-dark(#a32a14, #b5432b); /* fond rouge d'un bouton « Supprimer » */
+	--danger-bg: light-dark(#fbe9e5, #3a1d17); /* fond de l'encadré « plante toxique » */
+	--danger-ink: light-dark(#6e1c0d, #ffc6b9);
+	--note-bg: light-dark(#e1ead9, #23301f); /* encadrés verts (à semer ce mois-ci…) */
+	--chip-bg: light-dark(#ece6d6, #353026); /* petites étiquettes (taille, vivace) */
+	--warn-bg: light-dark(#f8e8c2, #3a2f15); /* bandeau jaune « à clôturer » */
+	--warn-ink: light-dark(#6b4b06, #f1d68e);
+	--warn-border: light-dark(#e3c77f, #6b5520);
+	--toast-bg: light-dark(#2a251f, #ece3d4); /* messages en bas de l'écran */
+	--toast-ink: light-dark(#f2ebdd, #1c1814);
+	--toast-action: light-dark(#cfe5c4, #2e5b38);
+	--shadow: light-dark(rgb(70 50 20 / 0.08), rgb(0 0 0 / 0.35));
+	--overlay: light-dark(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.6)); /* voile derrière le menu « + » */
+	--selected: light-dark(#b3361f, #ff7d5e); /* ce qui est choisi sur le plan */
+	--selected-fill: light-dark(rgb(179 54 31 / 0.15), rgb(255 125 94 / 0.2));
+	--selected-soft: light-dark(#f4d8d2, #5a2a20);
+
+	/* Le plan */
+	--plan-ground: light-dark(#f7efdc, #2d271f); /* le terrain */
+	--plan-grid: light-dark(#ddd6c6, #4a4136);
+	--plan-grid-strong: light-dark(#bdb39c, #6a5e4c);
+	--plan-ink: light-dark(#4a3826, #e6d3b0); /* contour, bacs, échelle, boussole */
+	--plan-pencil: light-dark(#6b5a43, #cdbb9a); /* noms des zones */
+	--plan-label: light-dark(#22331f, #eef3e6); /* noms des plantes */
+	--plan-halo: light-dark(rgb(255 250 241 / 0.9), rgb(28 24 20 / 0.85)); /* liseré autour des noms */
+	--plan-magnet: light-dark(#2f8a3a, #7fd08c);
+	--zone-sun: light-dark(#f3d98f, #6e5a26);
+	--zone-part: light-dark(#cfdcae, #46552f);
+	--zone-shade: light-dark(#adc8bb, #2f4b41);
+	--zone-none: light-dark(#e5dac2, #3b342a);
+	--hatch-bed: light-dark(#dcc39a, #5a4630);
+	--hatch-bed-line: light-dark(#a9855a, #8a6d48);
+	--hatch-pot: light-dark(#e0a982, #6e4631);
+	--hatch-pot-line: light-dark(#b3734c, #a0694a);
+	--hatch-ground: light-dark(#e3d3b2, #4a3f2c);
+	--hatch-ground-line: light-dark(#bca27a, #76664a);
+	--hatch-other: light-dark(#ddd5c6, #423c33);
+	--hatch-other-line: light-dark(#b0a693, #6d665a);
+	--plant-fill: light-dark(rgb(46 91 56 / 0.55), rgb(120 190 130 / 0.45));
+	--plant-fill-planned: light-dark(rgb(46 91 56 / 0.15), rgb(120 190 130 / 0.18));
+	--polaroid: light-dark(#fffdf7, #332c24);
+	--polaroid-edge: light-dark(#cdbb9a, #5a4d3c);
+	--polaroid-empty: light-dark(#efe6d4, #3d352b);
+
 	--radius: 8px; /* arrondi des coins */
 	--font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 	--font-title: 'Caveat Variable', 'Segoe Print', cursive; /* titres écrits à la main */
 	/* Une ombre très douce : les feuilles semblent posées sur le papier */
-	--sheet-shadow: 0 1px 2px rgb(70 50 20 / 0.08), 0 3px 10px rgb(70 50 20 / 0.05);
-	--danger: #a32a14; /* rouge des suppressions */
+	--sheet-shadow: 0 1px 2px var(--shadow), 0 3px 10px var(--shadow);
 	/* La barre de navigation : hauteur en bas (téléphone), largeur à gauche (ordinateur).
 	   env(safe-area-inset-bottom) : la marge sous la barre des gestes de l'iPhone. */
 	--nav-height: calc(64px + env(safe-area-inset-bottom));
 	--rail-width: 0px;
+}
+
+/* Le choix fait dans « Plus » l'emporte sur le réglage du système */
+:root[data-theme='light'] {
+	color-scheme: light;
+}
+:root[data-theme='dark'] {
+	color-scheme: dark;
 }
 
 /* Écran large (ordinateur) : la barre devient une colonne à gauche */
@@ -99,9 +166,9 @@ body {
 	border-color: var(--accent);
 }
 .pill.active {
-	background: var(--accent);
-	border-color: var(--accent);
-	color: white;
+	background: var(--accent-fill);
+	border-color: var(--accent-fill);
+	color: var(--on-accent);
 }
 
 /* Des bulles sur une seule ligne, qu'on fait défiler du doigt si elles débordent
@@ -115,6 +182,13 @@ body {
 .pills.scroll .pill {
 	flex-shrink: 0;
 	white-space: nowrap;
+}
+/* Sur un écran large (souris, pas de défilement au doigt) : elles passent à la ligne */
+@media (min-width: 700px) {
+	.pills.scroll {
+		flex-wrap: wrap;
+		overflow-x: visible;
+	}
 }
 
 /* Un petit bouton (Modifier, Annuler…) dans une liste : moins large,
@@ -133,7 +207,7 @@ button.small {
 	padding: 0;
 	margin: 0.5rem 0;
 	background: var(--card);
-	border: 1px solid #d8c9ac;
+	border: 1px solid var(--sheet-border);
 	border-radius: var(--radius);
 	box-shadow: var(--sheet-shadow);
 }
@@ -162,7 +236,7 @@ button.small {
 	cursor: pointer;
 }
 .row-link:hover {
-	background: #f6efe1;
+	background: var(--card-hover);
 }
 /* Le texte de la ligne prend la place disponible, le chevron reste à droite */
 .row-link .grow {
@@ -189,7 +263,7 @@ button.small {
 details.fold {
 	margin: 0.75rem 0;
 	background: var(--card);
-	border: 1px solid #d8c9ac;
+	border: 1px solid var(--sheet-border);
 	border-radius: var(--radius);
 	box-shadow: var(--sheet-shadow);
 }
@@ -283,7 +357,7 @@ form {
 	margin: 1rem 0;
 	padding: 1rem;
 	background: var(--card);
-	border: 1px solid #d8c9ac;
+	border: 1px solid var(--sheet-border);
 	border-radius: var(--radius);
 	box-shadow: var(--sheet-shadow);
 }
@@ -328,8 +402,8 @@ button {
 	padding: 0.7rem 1rem;
 	font: inherit;
 	font-weight: 600;
-	color: white;
-	background: var(--accent);
+	color: var(--on-accent);
+	background: var(--accent-fill);
 	border: none;
 	border-radius: var(--radius);
 	cursor: pointer;
@@ -354,7 +428,7 @@ button.danger-outline {
 	border: 1px solid var(--danger);
 }
 button.danger-button {
-	background: var(--danger);
+	background: var(--danger-fill);
 }
 
 /*
@@ -367,8 +441,8 @@ button.danger-button {
 	bottom: calc(var(--nav-height) + 0.75rem);
 	z-index: 5;
 	padding: 0.75rem 1rem;
-	color: var(--paper);
-	background: var(--ink);
+	color: var(--toast-ink);
+	background: var(--toast-bg);
 	border-radius: var(--radius);
 	box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
 }
@@ -388,8 +462,8 @@ button.danger-button {
 	padding: 0.75rem 1rem;
 	border: 2px solid var(--danger);
 	border-radius: var(--radius);
-	background: #fbe9e5;
-	color: #6e1c0d;
+	background: var(--danger-bg);
+	color: var(--danger-ink);
 }
 .danger p {
 	margin: 0.3rem 0 0;

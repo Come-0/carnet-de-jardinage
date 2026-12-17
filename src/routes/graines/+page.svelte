@@ -238,7 +238,7 @@
 	.now {
 		padding: 0.5rem 1rem;
 		margin: 1rem 0;
-		background: #e1ead9;
+		background: var(--note-bg);
 		border-radius: var(--radius);
 	}
 	.now h2 {
@@ -291,7 +291,7 @@
 		font-size: 0.9rem;
 	}
 	.expired {
-		color: #a32a14;
+		color: var(--danger);
 		font-weight: 600;
 	}
 	.notes {

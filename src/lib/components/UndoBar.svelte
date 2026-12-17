@@ -64,15 +64,15 @@
 		max-width: 38rem;
 		margin: 0;
 		padding: 0.4rem 0.5rem 0.4rem 1rem;
-		color: var(--paper);
-		background: var(--ink);
+		color: var(--toast-ink);
+		background: var(--toast-bg);
 		border-radius: var(--radius);
 		box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
 	}
 	button {
-		color: #cfe5c4;
+		color: var(--toast-action);
 		background: none;
-		border: 1px solid #cfe5c4;
+		border: 1px solid var(--toast-action);
 	}
 	@media (min-width: 900px) {
 		.undo-bar {

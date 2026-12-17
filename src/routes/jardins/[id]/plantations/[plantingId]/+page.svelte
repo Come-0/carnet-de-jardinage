@@ -835,8 +835,8 @@
 		min-height: 72px;
 	}
 	.quick button[aria-pressed='true'] {
-		color: white;
-		background: var(--accent);
+		color: var(--on-accent);
+		background: var(--accent-fill);
 	}
 
 	/* Deux champs côte à côte (Type et Date, Quantité et Unité) */
