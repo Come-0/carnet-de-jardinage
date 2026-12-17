@@ -38,7 +38,6 @@
 		handlesOf,
 		toSvgPoints,
 		midpoints,
-		fitFont,
 		toAbsolute,
 		sides,
 		tidy,

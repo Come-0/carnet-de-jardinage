@@ -597,23 +597,6 @@
 				plantHref={(plantingId) => resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId })}
 			/>
 
-		<!-- La légende, repliée : les zones portent leur nom, les couleurs parlent d'elles-mêmes -->
-		<details class="legend">
-			<summary>Légende</summary>
-			<p>
-				<span class="swatch sun"></span> Plein soleil
-				<span class="swatch part_shade"></span> Mi-ombre
-				<span class="swatch shade"></span> Ombre
-				<span class="swatch bac"></span> Bac ou pot
-				<span class="swatch active"></span> Plante en place
-				<span class="swatch planned"></span> Prévue
-				<span class="toxic-mark">⚠</span> Toxique ou irritante
-			</p>
-			<p class="hint">
-				Touche un bac ou une plante pour voir les photos ; touche le nom souligné sous une photo pour
-				ouvrir la fiche.
-			</p>
-		</details>
 		{#if !editing}
 			<!-- Dessiner le plan est rare : un bouton discret, sous le plan -->
 			<p class="edit-row">
@@ -862,54 +845,7 @@
 		min-height: 0;
 	}
 
-	.legend {
-		margin: 0.4rem 0;
-		font-size: 0.85rem;
-		color: var(--muted);
-	}
-	.legend summary {
-		display: inline-flex;
-		align-items: center;
-		min-height: 44px;
-		cursor: pointer;
-		font-weight: 600;
-	}
-	.legend p {
-		margin: 0 0 0.3rem;
-	}
-	.toxic-mark {
-		color: var(--danger);
-		margin-left: 0.4rem;
-	}
 	.north-choice {
 		margin: 0.75rem 0;
-	}
-	.swatch {
-		display: inline-block;
-		width: 0.9rem;
-		height: 0.9rem;
-		border: 1px solid var(--border);
-		vertical-align: middle;
-		margin-left: 0.4rem;
-	}
-	.swatch.sun {
-		background: #f3d98f;
-	}
-	.swatch.part_shade {
-		background: #cfdcae;
-	}
-	.swatch.shade {
-		background: #adc8bb;
-	}
-	/* Les hachures du bac : un dégradé « en escalier » qui alterne deux couleurs */
-	.swatch.bac {
-		background: repeating-linear-gradient(45deg, #dcc39a 0 3px, #a9855a 3px 4px);
-	}
-	.swatch.active {
-		background: rgba(46, 91, 56, 0.55);
-	}
-	.swatch.planned {
-		background: rgba(46, 91, 56, 0.15);
-		border: 1.5px dashed var(--accent);
 	}
 </style>

@@ -106,6 +106,8 @@
 	load();
 </script>
 
+<a class="back" href={resolve('/plus')}><Icon name="back" size={18} /> Plus</a>
+
 <h1>Mes graines</h1>
 
 <!-- Le formulaire d'ajout reste fermé tant qu'on n'en a pas besoin -->

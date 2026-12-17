@@ -150,8 +150,8 @@
 		{:else if location.covers_garden}
 			Touche l'endroit où tu as planté, ou glisse pour tracer un rang.
 		{:else if !location.shape}
-			« {location.name} » n'est pas encore sur le plan : place-le depuis la
-			<a href={resolve('/jardins/[id]?modifier=1', { id: gardenId })}>page du plan</a>.
+			« {location.name} » n'est pas encore sur le plan : place-le avec
+			<a href={resolve('/jardins/[id]?modifier=1', { id: gardenId })}>« Modifier le plan »</a>.
 		{:else}
 			Touche l'endroit où tu as planté, ou glisse pour tracer un rang.
 			{#if !shape}Sans cela, la plantation occupe tout l'emplacement.{/if}

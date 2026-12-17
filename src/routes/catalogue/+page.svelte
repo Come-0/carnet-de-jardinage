@@ -409,9 +409,13 @@
 		justify-content: space-between;
 		gap: 0.5rem;
 	}
+	/* Le nom de l'espèce : écrit à la main, mais sans le trait de stylo des
+	   titres de section (il en faudrait un par espèce : trop chargé) */
 	.species-title h2 {
 		margin: 0.4rem 0 0.2rem;
-		font-size: 1.3rem;
+		font-size: 1.7rem;
+		background: none;
+		padding-bottom: 0;
 	}
 	.species ul {
 		margin: 0.2rem 0 0.5rem;
@@ -484,8 +488,5 @@
 		border: none;
 		background: none;
 		flex: 1;
-	}
-	.danger-button {
-		background: #a32a14;
 	}
 </style>

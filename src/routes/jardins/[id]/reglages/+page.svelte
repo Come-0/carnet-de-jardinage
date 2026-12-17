@@ -143,7 +143,7 @@
 	}
 
 	// --- Suppressions ---
-	// Données aux boutons de confirmation (onconfirm), qui les appellent après le « Oui »
+	// Données aux boutons de confirmation (onconfirm), qui les appellent une fois la suppression confirmée
 	async function handleDeleteZone(zone: Zone) {
 		message = '';
 		try {
