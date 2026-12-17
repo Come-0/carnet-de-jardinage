@@ -477,7 +477,7 @@
 			{ x: width, y: length },
 			{ x: 0, y: length }
 		];
-		return editing ? points : sketchyPolygon(points, Math.max(width, length) * 0.004);
+		return editing ? points : sketchyPolygon(points, Math.max(width, length) * 0.0025);
 	});
 
 	// Les bacs, pots et plantes, tracés à la main comme le contour (hors édition :

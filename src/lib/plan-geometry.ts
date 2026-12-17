@@ -289,7 +289,7 @@ export function fitHand(text: string, maxWidth: number, maxSize: number): number
 
 // N'importe quelle forme (rectangle, rond, polygone) tracée « à la main », pour
 // qu'elle aille avec le contour du jardin. Le tremblement est proportionné à la
-// taille de la forme (2 % de sa plus grande dimension, 4 cm au plus) : discret
+// taille de la forme (1,2 % de sa plus grande dimension, 2,5 cm au plus) : discret
 // sur un pot de 30 cm comme sur un carré de 2 m.
 // Le résultat est toujours un polygone (une suite de points rapprochés).
 export function sketchyShape(shape: Shape): Shape {
@@ -303,7 +303,7 @@ export function sketchyShape(shape: Shape): Shape {
 		const points: Point[] = [];
 		for (let k = 0; k < count; k++) {
 			const angle = (2 * Math.PI * k) / count;
-			const r = shape.r * (1 + 0.035 * Math.sin(2 * angle + phase1) + 0.02 * Math.sin(3 * angle + phase2));
+			const r = shape.r * (1 + 0.02 * Math.sin(2 * angle + phase1) + 0.012 * Math.sin(3 * angle + phase2));
 			points.push({ x: shape.x + r * Math.cos(angle), y: shape.y + r * Math.sin(angle) });
 		}
 		return { type: 'polygon', points };
@@ -321,6 +321,6 @@ export function sketchyShape(shape: Shape): Shape {
 	const size = Math.max(box.w, box.h);
 	return {
 		type: 'polygon',
-		points: sketchyPolygon(corners, Math.min(0.04, size * 0.02), Math.max(0.03, Math.min(0.25, size / 10)))
+		points: sketchyPolygon(corners, Math.min(0.025, size * 0.012), Math.max(0.03, Math.min(0.25, size / 10)))
 	};
 }
