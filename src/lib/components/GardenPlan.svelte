@@ -44,6 +44,7 @@
 		closestOnSegment,
 		cornersOf,
 		sketchyPolygon,
+		sketchyShape,
 		niceScale,
 		fitHand,
 		HAND_CHAR_WIDTH,
@@ -478,6 +479,12 @@
 		];
 		return editing ? points : sketchyPolygon(points, Math.max(width, length) * 0.004);
 	});
+
+	// Les bacs, pots et plantes, tracés à la main comme le contour (hors édition :
+	// en édition, on garde les formes exactes pour placer et redimensionner au cm)
+	function inked(shape: Shape): Shape {
+		return editing ? shape : sketchyShape(shape);
+	}
 
 	// La flèche du nord : où placer le « N », au bout de l'aiguille (en pixels)
 	const northLetter = $derived(
@@ -1100,7 +1107,7 @@
 			{#each placedLocations as location (location.id)}
 				{#if !hidden({ kind: 'locations', id: location.id })}
 					{@render drawShape(
-						location.shape!,
+						inked(location.shape!),
 						`location ${location.kind}`,
 						{ kind: 'locations', id: location.id },
 						sameItem({ kind: 'locations', id: location.id }, selected),
@@ -1113,7 +1120,7 @@
 			{#each plantingDrawings as drawing (drawing.key)}
 				{#if !hidden(drawing.item) && !hidden({ kind: 'locations', id: drawing.locationId })}
 					{@render drawShape(
-						drawing.shape,
+						inked(drawing.shape),
 						`planting ${drawing.status}`,
 						drawing.item,
 						selected?.kind === 'plantings' && drawing.ids.includes(selected.id)

@@ -286,3 +286,41 @@ export const HAND_CHAR_WIDTH = 0.42;
 export function fitHand(text: string, maxWidth: number, maxSize: number): number {
 	return Math.min(maxSize, maxWidth / (Math.max(text.length, 1) * HAND_CHAR_WIDTH));
 }
+
+// N'importe quelle forme (rectangle, rond, polygone) tracée « à la main », pour
+// qu'elle aille avec le contour du jardin. Le tremblement est proportionné à la
+// taille de la forme (2 % de sa plus grande dimension, 4 cm au plus) : discret
+// sur un pot de 30 cm comme sur un carré de 2 m.
+// Le résultat est toujours un polygone (une suite de points rapprochés).
+export function sketchyShape(shape: Shape): Shape {
+	if (shape.type === 'circle') {
+		// Un rond un peu irrégulier : le rayon varie doucement autour du cercle.
+		// Les décalages (phase) dépendent de la position : chaque rond a son tracé,
+		// toujours le même.
+		const phase1 = Math.sin(shape.x * 12.9898 + shape.y * 78.233) * Math.PI;
+		const phase2 = Math.sin(shape.x * 4.1414 + shape.y * 3.7) * Math.PI;
+		const count = 32;
+		const points: Point[] = [];
+		for (let k = 0; k < count; k++) {
+			const angle = (2 * Math.PI * k) / count;
+			const r = shape.r * (1 + 0.035 * Math.sin(2 * angle + phase1) + 0.02 * Math.sin(3 * angle + phase2));
+			points.push({ x: shape.x + r * Math.cos(angle), y: shape.y + r * Math.sin(angle) });
+		}
+		return { type: 'polygon', points };
+	}
+	const corners =
+		shape.type === 'rect'
+			? [
+					{ x: shape.x, y: shape.y },
+					{ x: shape.x + shape.w, y: shape.y },
+					{ x: shape.x + shape.w, y: shape.y + shape.h },
+					{ x: shape.x, y: shape.y + shape.h }
+				]
+			: shape.points;
+	const box = bounds(shape);
+	const size = Math.max(box.w, box.h);
+	return {
+		type: 'polygon',
+		points: sketchyPolygon(corners, Math.min(0.04, size * 0.02), Math.max(0.03, Math.min(0.25, size / 10)))
+	};
+}
