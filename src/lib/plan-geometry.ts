@@ -237,3 +237,52 @@ export function sides(points: Point[], closed: boolean): { middle: Point; length
 export function fitFont(text: string, maxWidth: number, maxSize: number): number {
 	return Math.min(maxSize, maxWidth / (Math.max(text.length, 1) * 0.55));
 }
+
+// ================================================================
+// Le plan « dessiné à la main »
+// ================================================================
+
+// Un contour tracé comme au stylo : chaque côté est découpé en petits morceaux
+// (tous les `step` mètres) et légèrement ondulé, d'au plus `amplitude` mètres.
+// L'ondulation suit une courbe douce (des sinus) : un trait qui tremble un peu,
+// pas des zigzags. Les coins ne bougent pas. Elle est « déterministe » : le même
+// contour donne toujours le même dessin (pas de hasard qui change à chaque affichage).
+export function sketchyPolygon(points: Point[], amplitude: number, step = 0.25): Point[] {
+	const result: Point[] = [];
+	points.forEach((a, i) => {
+		const b = points[(i + 1) % points.length]; // le point suivant (le dernier rejoint le premier)
+		const length = distance(a, b);
+		if (length === 0) return;
+		// La direction perpendiculaire au côté (de longueur 1)
+		const nx = -(b.y - a.y) / length;
+		const ny = (b.x - a.x) / length;
+		// Deux « poids » propres à ce côté, entre -1 et 1, toujours les mêmes
+		const w1 = Math.sin((i + 1) * 12.9898);
+		const w2 = Math.sin((i + 1) * 4.1414 + 1.3);
+		const count = Math.max(1, Math.round(length / step));
+		for (let j = 0; j < count; j++) {
+			const t = j / count; // de 0 (en a) à presque 1 (juste avant b)
+			// sin(π t) vaut 0 aux deux bouts : les coins restent en place
+			const wobble = amplitude * (w1 * Math.sin(Math.PI * t) + 0.5 * w2 * Math.sin(2 * Math.PI * t));
+			result.push({ x: a.x + (b.x - a.x) * t + nx * wobble, y: a.y + (b.y - a.y) * t + ny * wobble });
+		}
+	});
+	return result;
+}
+
+// La barre d'échelle : la plus grande longueur « ronde » (10 cm, 20 cm, 50 cm,
+// 1 m, 2 m, 5 m…) qui tient en `maxPx` pixels avec le zoom actuel.
+export function niceScale(pixelsPerMeter: number, maxPx = 90): { meters: number; px: number; text: string } {
+	const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100];
+	let meters = steps[0];
+	for (const s of steps) if (s * pixelsPerMeter <= maxPx) meters = s;
+	const text = meters < 1 ? `${Math.round(meters * 100)} cm` : `${meters} m`;
+	return { meters, px: meters * pixelsPerMeter, text };
+}
+
+// La taille d'un texte écrit à la main (police Caveat, plus étroite) pour qu'il
+// tienne dans maxWidth : chaque lettre fait environ 0,42 fois la taille de la police.
+export const HAND_CHAR_WIDTH = 0.42;
+export function fitHand(text: string, maxWidth: number, maxSize: number): number {
+	return Math.min(maxSize, maxWidth / (Math.max(text.length, 1) * HAND_CHAR_WIDTH));
+}

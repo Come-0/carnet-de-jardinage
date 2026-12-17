@@ -44,6 +44,10 @@
 		tidy,
 		closestOnSegment,
 		cornersOf,
+		sketchyPolygon,
+		niceScale,
+		fitHand,
+		HAND_CHAR_WIDTH,
 		SNAP,
 		type Shape,
 		type Point
@@ -60,6 +64,9 @@
 		type PlanItem
 	} from '#lib/data/plan.ts';
 	import type { PlantingStatus } from '#lib/data/plantings.ts';
+	import { isDangerous } from '#lib/data/catalog.ts';
+	import { layoutCallouts, CARD_RATIO, type CalloutTarget } from '#lib/plan-callouts.ts';
+	import { untrack } from 'svelte';
 	import { formatNumber } from '#lib/format.ts';
 
 	type Props = {
@@ -78,6 +85,10 @@
 		focus?: Shape | null; // la vue se centre sur cette forme (null : tout le jardin)
 		polygonDraft?: Point[] | null; // polygone en cours de tracé, point par point
 		photos?: Record<string, string>; // la dernière photo de chaque plantation (id → adresse)
+		north?: number | null; // direction du nord en degrés (0 = en haut) ; null : pas de flèche
+		// Toucher un bac (ou une de ses plantes) zoome dessus et range les photos
+		// de ses plantes autour (seulement sur la page Jardin, pas dans les formulaires)
+		callouts?: boolean;
 		onselect?: (item: PlanItem | null) => void; // une forme touchée (consultation)
 		ondraw?: (shape: Shape) => void; // une forme tracée, déplacée ou redimensionnée
 		onpoint?: (point: Point) => void; // un clic pendant le tracé d'un polygone
@@ -98,6 +109,8 @@
 		focus = null,
 		polygonDraft = null,
 		photos = {},
+		north = null,
+		callouts = false,
 		onselect,
 		ondraw,
 		onpoint,
@@ -175,6 +188,14 @@
 	const placedLocations = $derived(
 		locations.filter((location) => location.shape && !isIndoor(location, zones))
 	);
+	// Les hachures de chaque sorte d'emplacement : couleur du fond et du trait
+	const hatches = [
+		{ kind: 'raised_bed', paper: '#dcc39a', line: '#a9855a' }, // bac : bois, kraft
+		{ kind: 'pot', paper: '#e0a982', line: '#b3734c' }, // pot : terre cuite
+		{ kind: 'ground', paper: '#e3d3b2', line: '#bca27a' }, // coin de pleine terre
+		{ kind: 'other', paper: '#ddd5c6', line: '#b0a693' }
+	];
+
 	// La pleine terre de tout le jardin : c'est le terrain lui-même (pas de forme à elle)
 	const ground = $derived(gardenGround(locations));
 
@@ -188,6 +209,7 @@
 		shape: Shape; // position absolue sur le plan
 		status: PlantingStatus;
 		labels: string[];
+		toxic: boolean; // au moins une plante toxique ou irritante : un petit ⚠
 		item: PlanItem; // ce qu'un toucher sélectionne
 	};
 	const plantingDrawings = $derived.by(() => {
@@ -204,6 +226,7 @@
 					// .some : « au moins une » ; en vert plein si l'une est en place
 					status: whole.some((planting) => planting.status === 'active') ? 'active' : 'planned',
 					labels: whole.map((planting) => planting.label),
+					toxic: whole.some((planting) => isDangerous(planting.toxicity)),
 					// Une seule plantation : on la sélectionne ; plusieurs : l'emplacement, qui les liste
 					item:
 						whole.length === 1
@@ -219,6 +242,7 @@
 					shape: toAbsolute(planting.shape!, location.shape!),
 					status: planting.status,
 					labels: [planting.label],
+					toxic: isDangerous(planting.toxicity),
 					item: { kind: 'plantings', id: planting.id }
 				});
 			}
@@ -233,6 +257,7 @@
 					shape: toAbsolute(planting.shape!, GARDEN_ORIGIN),
 					status: planting.status,
 					labels: [planting.label],
+					toxic: isDangerous(planting.toxicity),
 					item: { kind: 'plantings', id: planting.id }
 				});
 			}
@@ -246,6 +271,176 @@
 		const box = bounds(shape);
 		return Math.max(box.w, box.h) * scale >= 56;
 	}
+
+	// ================================================================
+	// Les photos autour d'un bac
+	// ================================================================
+	// Le bac « légendé » : celui qu'on a touché, ou celui de la plante touchée.
+	// Pas en édition, pas pour la pleine terre (le terrain entier), ni pour un bac vide.
+	const calloutLocation = $derived.by((): PlanLocation | null => {
+		if (!callouts || editing || !selected) return null;
+		let locationId: string | null = null;
+		if (selected.kind === 'locations') locationId = selected.id;
+		if (selected.kind === 'plantings') {
+			locationId = plantings.find((p) => p.id === selected.id)?.location_id ?? null;
+		}
+		const location = placedLocations.find((l) => l.id === locationId);
+		if (!location || location.covers_garden) return null;
+		return plantings.some((p) => p.location_id === location.id) ? location : null;
+	});
+
+	// Les cartes : une par plante du bac (8 au plus), pointant vers son milieu ;
+	// une plante sans forme propre occupe tout le bac : elle pointe vers le milieu du bac
+	const calloutData = $derived.by(() => {
+		if (!calloutLocation?.shape) return null;
+		const bac = calloutLocation.shape;
+		const targets: CalloutTarget[] = plantings
+			.filter((p) => p.location_id === calloutLocation.id)
+			.slice(0, 8)
+			.map((p) => ({
+				id: p.id,
+				label: p.label,
+				target: center(p.shape ? toAbsolute(p.shape, bac) : bac),
+				photo: photos[p.id]
+			}));
+		return layoutCallouts(bounds(bac), targets);
+	});
+
+	// Quand un nouveau bac est légendé, la vue se cadre sur lui et ses cartes.
+	// calloutKey ne change que si l'on passe à un AUTRE bac : toucher une autre
+	// plante du même bac ne recadre pas. untrack : lire sans créer de dépendance.
+	const calloutKey = $derived(calloutLocation?.id ?? null);
+	$effect(() => {
+		if (!calloutKey) return;
+		untrack(() => {
+			if (calloutData) view = calloutData.view;
+		});
+	});
+
+	// ================================================================
+	// Les noms, écrits à la main, sans chevauchement
+	// ================================================================
+	// Chaque nom candidat est une « étiquette » (un ou plusieurs morceaux de texte).
+	// On les pose une par une, par ordre d'importance ; une étiquette qui en
+	// toucherait une autre déjà posée n'est pas affichée. De loin, il en reste
+	// peu ; en zoomant, la place grandit et les noms apparaissent.
+	type Label = {
+		key: string;
+		x: number;
+		y: number; // la ligne de base du texte
+		size: number;
+		text: string;
+		anchor: 'start' | 'middle'; // x = début du texte, ou son milieu
+		cls: string;
+	};
+	type Candidate = { priority: number; area: number; parts: Label[] };
+
+	// Le rectangle occupé par un texte, en mètres
+	function boxOf(label: Label) {
+		const w = label.text.length * label.size * HAND_CHAR_WIDTH;
+		const x = label.anchor === 'middle' ? label.x - w / 2 : label.x;
+		return { x, y: label.y - label.size * 0.8, w, h: label.size };
+	}
+
+	const labels = $derived.by(() => {
+		const minSize = px(11); // en dessous, l'écriture manuscrite devient illisible
+		const candidates: Candidate[] = [];
+
+		for (const zone of placedZones) {
+			if (hidden({ kind: 'zones', id: zone.id })) continue;
+			const box = bounds(zone.shape!);
+			const size = fitHand(zone.name, box.w * 0.9, px(19));
+			if (size < minSize) continue;
+			candidates.push({
+				priority: 0,
+				area: 0,
+				parts: [{ key: `z-${zone.id}`, x: box.x + px(6), y: box.y + size * 1.1, size, text: zone.name, anchor: 'start', cls: 'zone-label' }]
+			});
+		}
+		for (const location of placedLocations) {
+			if (location.covers_garden || hidden({ kind: 'locations', id: location.id })) continue;
+			const box = bounds(location.shape!);
+			const size = fitHand(location.name, box.w * 1.6, px(16));
+			if (size < minSize) continue;
+			candidates.push({
+				priority: sameItem({ kind: 'locations', id: location.id }, selected) ? 1 : 2,
+				area: box.w * box.h,
+				parts: [{ key: `l-${location.id}`, x: box.x + box.w / 2, y: box.y - size * 0.3, size, text: location.name, anchor: 'middle', cls: 'location-label' }]
+			});
+		}
+		for (const drawing of plantingDrawings) {
+			if (hidden(drawing.item) || hidden({ kind: 'locations', id: drawing.locationId })) continue;
+			if (drawing.locationId === calloutLocation?.id) continue; // les cartes donnent déjà les noms
+			const box = bounds(drawing.shape);
+			const isSelected = selected?.kind === 'plantings' && drawing.ids.includes(selected.id);
+			const priority = isSelected ? 1 : drawing.status === 'active' ? 3 : 4;
+			if (drawing.shape.type === 'circle' && drawing.ids.length === 1 && drawing.shape.r < px(30)) {
+				// Un petit rond (un pied) : son nom à côté, pas dedans
+				candidates.push({
+					priority,
+					area: box.w * box.h,
+					parts: [{ key: `p-${drawing.key}`, x: drawing.shape.x + drawing.shape.r + px(4), y: drawing.shape.y + px(5), size: px(16), text: drawing.labels[0], anchor: 'start', cls: 'planting-label' }]
+				});
+			} else {
+				// Dans la forme : une ligne par plante, assez petit pour tenir en largeur et en hauteur
+				const longest = drawing.labels.reduce((a, b) => (b.length > a.length ? b : a), '');
+				const count = drawing.labels.length;
+				const size = Math.min(fitHand(longest, box.w * 0.92, px(16)), (box.h * 0.9) / (count * 1.1));
+				if (size < minSize) continue;
+				const middle = center(drawing.shape);
+				candidates.push({
+					priority,
+					area: box.w * box.h,
+					parts: drawing.labels.map((text, i) => ({
+						key: `p-${drawing.key}-${i}`,
+						x: middle.x,
+						y: middle.y + (i - (count - 1) / 2) * size * 1.1 + size * 0.3,
+						size,
+						text,
+						anchor: 'middle' as const,
+						cls: 'planting-label'
+					}))
+				});
+			}
+		}
+
+		// Les plus importantes d'abord ; à importance égale, les plus grandes formes
+		candidates.sort((a, b) => a.priority - b.priority || b.area - a.area);
+		const gap = px(3);
+		const placed: { x: number; y: number; w: number; h: number }[] = [];
+		const inView = (b: { x: number; y: number; w: number; h: number }) =>
+			b.x < view.x + view.w && b.x + b.w > view.x && b.y < view.y + view.h && b.y + b.h > view.y;
+		const free = (b: { x: number; y: number; w: number; h: number }) =>
+			!placed.some((o) => b.x < o.x + o.w + gap && b.x + b.w + gap > o.x && b.y < o.y + o.h + gap && b.y + b.h + gap > o.y);
+		const shown: Label[] = [];
+		for (const candidate of candidates) {
+			const boxes = candidate.parts.map(boxOf);
+			if (!boxes.some(inView)) continue; // hors de l'écran : il ne gêne personne
+			if (!boxes.every(free)) continue; // toucherait un nom déjà posé
+			placed.push(...boxes);
+			shown.push(...candidate.parts);
+		}
+		return shown;
+	});
+
+	// La barre d'échelle, en bas à droite : une longueur ronde selon le zoom
+	const scaleBar = $derived(niceScale(scale));
+
+	// Le contour, tracé comme au stylo (un peu ondulé) ; exact pendant l'édition
+	const inkOutline = $derived.by(() => {
+		const points = shownOutline ?? [
+			{ x: 0, y: 0 },
+			{ x: width, y: 0 },
+			{ x: width, y: length },
+			{ x: 0, y: length }
+		];
+		return editing ? points : sketchyPolygon(points, Math.max(width, length) * 0.004);
+	});
+
+	// La flèche du nord : où placer le « N », au bout de l'aiguille (en pixels)
+	const northLetter = $derived(
+		north === null ? null : { x: 22 + 26 * Math.sin((north * Math.PI) / 180), y: 22 - 26 * Math.cos((north * Math.PI) / 180) }
+	);
 
 	// La forme actuelle de l'élément choisi, en position absolue (ou null)
 	const selectedShape = $derived.by((): Shape | null => {
@@ -656,26 +851,6 @@
 		return [{ x: box.x + box.w / 2, y: box.y + box.h + px(15), text }];
 	});
 
-	// ================================================================
-	// Les noms
-	// ================================================================
-	// Les noms des plantations d'une forme, une ligne chacun, centrés.
-	// Renvoie null s'ils ne tiennent pas lisiblement : il faudra zoomer pour les lire.
-	function plantingLabels(drawing: PlantingDrawing): { size: number; lines: { text: string; y: number }[] } | null {
-		const box = bounds(drawing.shape);
-		const middle = center(drawing.shape);
-		const longest = drawing.labels.reduce((a, b) => (b.length > a.length ? b : a), '');
-		const count = drawing.labels.length;
-		// Assez petit pour tenir en largeur ET en hauteur (1,2 = hauteur d'une ligne)
-		const size = Math.min(fitFont(longest, box.w * 0.92, px(11)), (box.h * 0.9) / (count * 1.2));
-		if (size < px(7)) return null;
-		const lines = drawing.labels.map((text, i) => ({
-			text,
-			// Lignes réparties autour du milieu ; + 0,35 pour centrer le texte verticalement
-			y: middle.y + (i - (count - 1) / 2) * size * 1.2 + size * 0.35
-		}));
-		return { size, lines };
-	}
 </script>
 
 <!--
@@ -683,12 +858,13 @@
 	attributs. `cls` est la classe CSS (la couleur), `item` dit à quoi correspond la
 	forme, `isSelected` si elle doit être mise en évidence.
 -->
-{#snippet drawShape(shape: Shape, cls: string, item: PlanItem | null, isSelected: boolean)}
+{#snippet drawShape(shape: Shape, cls: string, item: PlanItem | null, isSelected: boolean, fill: string | null = null)}
 	{#if shape.type === 'circle'}
 		<circle
 			cx={shape.x}
 			cy={shape.y}
 			r={shape.r}
+			style={fill ? `fill: ${fill}` : undefined}
 			class={cls}
 			class:selected={isSelected}
 			data-kind={item?.kind}
@@ -697,6 +873,7 @@
 	{:else if shape.type === 'polygon'}
 		<polygon
 			points={toSvgPoints(shape.points)}
+			style={fill ? `fill: ${fill}` : undefined}
 			class={cls}
 			class:selected={isSelected}
 			data-kind={item?.kind}
@@ -708,6 +885,7 @@
 			y={shape.y}
 			width={shape.w}
 			height={shape.h}
+			style={fill ? `fill: ${fill}` : undefined}
 			class={cls}
 			class:selected={isSelected}
 			data-kind={item?.kind}
@@ -752,6 +930,7 @@
 			bind:this={svg}
 			viewBox="{view.x} {view.y} {view.w} {view.h}"
 			style="aspect-ratio: {fullView.w} / {fullView.h}"
+			class="drawing"
 			class:grab={(zoomed && !editing) || (editing && navigating)}
 			class:editing
 			role="img"
@@ -775,6 +954,35 @@
 						<rect x="0" y="0" width={width} height={length} />
 					{/if}
 				</clipPath>
+
+				<!--
+					Le « lavis » des zones, comme une aquarelle : un filtre SVG.
+					feTurbulence fabrique un bruit (des taches aléatoires mais fixes),
+					feDisplacementMap s'en sert pour faire onduler les bords de la couleur,
+					feGaussianBlur les adoucit. Les nombres sont en mètres sur le plan.
+				-->
+				<filter id="wash-{uid}">
+					<feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="7" result="noise" />
+					<feDisplacementMap in="SourceGraphic" in2="noise" scale="0.14" xChannelSelector="R" yChannelSelector="G" result="moved" />
+					<feGaussianBlur in="moved" stdDeviation="0.025" />
+				</filter>
+
+				<!--
+					Les hachures des bacs et des pots : un « motif » (pattern) de 12 cm,
+					un fond et un trait, répété sur toute la forme et penché à 45°.
+				-->
+				{#each hatches as hatch (hatch.kind)}
+					<pattern
+						id="hatch-{uid}-{hatch.kind}"
+						patternUnits="userSpaceOnUse"
+						width="0.12"
+						height="0.12"
+						patternTransform="rotate(45)"
+					>
+						<rect width="0.12" height="0.12" fill={hatch.paper} class="hatch" />
+						<line x1="0" y1="0" x2="0" y2="0.12" stroke={hatch.line} stroke-width="0.03" class="hatch" />
+					</pattern>
+				{/each}
 			</defs>
 
 			<!-- Le terrain. S'il existe une « pleine terre de tout le jardin », toucher le
@@ -798,26 +1006,33 @@
 				/>
 			{/if}
 
-			<!-- Les zones, puis la grille d'un mètre par-dessus, toutes deux découpées au contour -->
+			<!--
+				Les zones, découpées au contour. En consultation, elles sont peintes au
+				lavis (filtre) ; en édition, nettes, avec la grille d'un mètre pour tracer.
+			-->
 			<g clip-path="url(#contour-{uid})">
-				{#each placedZones as zone (zone.id)}
-					{#if !hidden({ kind: 'zones', id: zone.id })}
-						{@render drawShape(
-							zone.shape!,
-							`zone ${zone.exposure ?? 'none'}`,
-							{ kind: 'zones', id: zone.id },
-							sameItem({ kind: 'zones', id: zone.id }, selected)
-						)}
-					{/if}
-				{/each}
+				<g filter={editing ? undefined : `url(#wash-${uid})`}>
+					{#each placedZones as zone (zone.id)}
+						{#if !hidden({ kind: 'zones', id: zone.id })}
+							{@render drawShape(
+								zone.shape!,
+								`zone ${zone.exposure ?? 'none'}`,
+								{ kind: 'zones', id: zone.id },
+								sameItem({ kind: 'zones', id: zone.id }, selected)
+							)}
+						{/if}
+					{/each}
+				</g>
 
-				<!-- {#each { length: n }, i} répète n fois, avec i = 0, 1, 2… -->
-				{#each { length: Math.floor(width) + 1 }, i (i)}
-					<line x1={i} y1="0" x2={i} y2={length} class="grid" />
-				{/each}
-				{#each { length: Math.floor(length) + 1 }, i (i)}
-					<line x1="0" y1={i} x2={width} y2={i} class="grid" />
-				{/each}
+				{#if editing}
+					<!-- {#each { length: n }, i} répète n fois, avec i = 0, 1, 2… -->
+					{#each { length: Math.floor(width) + 1 }, i (i)}
+						<line x1={i} y1="0" x2={i} y2={length} class="grid" />
+					{/each}
+					{#each { length: Math.floor(length) + 1 }, i (i)}
+						<line x1="0" y1={i} x2={width} y2={i} class="grid" />
+					{/each}
+				{/if}
 			</g>
 
 			<!-- Les emplacements -->
@@ -827,7 +1042,8 @@
 						location.shape!,
 						`location ${location.kind}`,
 						{ kind: 'locations', id: location.id },
-						sameItem({ kind: 'locations', id: location.id }, selected)
+						sameItem({ kind: 'locations', id: location.id }, selected),
+						`url(#hatch-${uid}-${location.kind})`
 					)}
 				{/if}
 			{/each}
@@ -851,7 +1067,7 @@
 			-->
 			{#each plantingDrawings as drawing (drawing.key)}
 				{@const photo = drawing.ids.length === 1 ? photos[drawing.ids[0]] : undefined}
-				{#if photo && showsPhoto(drawing.shape) && !hidden(drawing.item)}
+				{#if photo && showsPhoto(drawing.shape) && !hidden(drawing.item) && drawing.locationId !== calloutLocation?.id}
 					{@const box = bounds(drawing.shape)}
 					<clipPath id="photo-{uid}-{drawing.key}">{@render bare(drawing.shape)}</clipPath>
 					<image
@@ -868,62 +1084,72 @@
 			{/each}
 
 			<!--
-				Les noms, tout en haut, à taille fixe à l'écran ; un nom qui ne tient pas
-				n'est pas affiché (il apparaît en zoomant). pointer-events: none laisse
+				Les noms, écrits à la main, placés sans se chevaucher (voir `labels`).
+				Un liseré couleur papier autour (stroke, peint dessous avec paint-order)
+				les rend lisibles sur toutes les couleurs. pointer-events: none laisse
 				passer les touchers jusqu'aux formes.
 			-->
-			{#each placedZones as zone (zone.id)}
-				{@const box = bounds(zone.shape!)}
-				{@const size = fitFont(zone.name, box.w * 0.9, px(12))}
-				{#if size >= px(7) && !hidden({ kind: 'zones', id: zone.id })}
-					<text x={box.x + px(5)} y={box.y + size * 1.3} font-size={size} class="zone-label">{zone.name}</text>
-				{/if}
+			{#each labels as label (label.key)}
+				<text
+					x={label.x}
+					y={label.y}
+					font-size={label.size}
+					stroke-width={px(3)}
+					text-anchor={label.anchor}
+					class={label.cls}>{label.text}</text
+				>
 			{/each}
-			{#each placedLocations as location (location.id)}
-				{@const box = bounds(location.shape!)}
-				{@const size = fitFont(location.name, box.w * 1.6, px(11))}
-				{#if size >= px(7) && !hidden({ kind: 'locations', id: location.id })}
-					<!-- Le nom d'un emplacement s'écrit juste au-dessus de lui -->
-					<text x={box.x + box.w / 2} y={box.y - size * 0.35} font-size={size} class="location-label">
-						{location.name}
-					</text>
-				{/if}
-			{/each}
+
+			<!-- Un petit ⚠ en haut à droite des plantes toxiques ou irritantes -->
 			{#each plantingDrawings as drawing (drawing.key)}
-				{#if !hidden(drawing.item) && !hidden({ kind: 'locations', id: drawing.locationId })}
-					{#if drawing.shape.type === 'circle' && drawing.ids.length === 1 && drawing.shape.r < px(30)}
-						<!-- Un petit rond (un pied) : son nom à côté, pas dedans -->
-						<text
-							x={drawing.shape.x + drawing.shape.r + px(3)}
-							y={drawing.shape.y + px(4)}
-							font-size={px(10)}
-							stroke-width={px(2.5)}
-							class="planting-label beside">{drawing.labels[0]}</text
-						>
-					{:else}
-						{@const layout = plantingLabels(drawing)}
-						{#if layout}
-							{#each layout.lines as line, i (i)}
-								<text
-									x={center(drawing.shape).x}
-									y={line.y}
-									font-size={layout.size}
-									stroke-width={px(2.5)}
-									class="planting-label"
-								>
-									{line.text}
-								</text>
-							{/each}
-						{/if}
-					{/if}
+				{#if drawing.toxic && !hidden(drawing.item)}
+					{@const box = bounds(drawing.shape)}
+					<text
+						x={box.x + box.w}
+						y={box.y + px(4)}
+						font-size={px(13)}
+						stroke-width={px(3)}
+						class="toxic">⚠</text
+					>
 				{/if}
 			{/each}
 
-			<!-- Les limites du jardin, par-dessus tout : visibles même sous ce qui déborde -->
-			{#if shownOutline}
-				<polygon points={toSvgPoints(shownOutline)} class="limit" />
-			{:else}
-				<rect x="0" y="0" {width} height={length} class="limit" />
+			<!-- Les limites du jardin, à l'encre, par-dessus tout : visibles même sous ce qui déborde -->
+			<polygon points={toSvgPoints(inkOutline)} class="limit" class:ink={!editing} />
+
+			<!--
+				Les photos autour du bac touché, comme des polaroïds : une carte par
+				plante, reliée à elle par un trait. Toucher une carte choisit la plante.
+			-->
+			{#if calloutData}
+				{#each calloutData.callouts as card (card.id)}
+					{@const inset = card.size * 0.06}
+					{@const chosen = selected?.kind === 'plantings' && selected.id === card.id}
+					<line x1={card.anchor.x} y1={card.anchor.y} x2={card.target.x} y2={card.target.y} class="leader" />
+					<circle cx={card.target.x} cy={card.target.y} r={px(3.5)} class="leader-dot" />
+					<g class="card" data-kind="plantings" data-id={card.id}>
+						<rect x={card.x} y={card.y} width={card.size} height={card.size * CARD_RATIO} class="card-paper" class:chosen />
+						{#if card.photo}
+							<image
+								href={card.photo}
+								x={card.x + inset}
+								y={card.y + inset}
+								width={card.size - 2 * inset}
+								height={card.size - 2 * inset}
+								preserveAspectRatio="xMidYMid slice"
+							/>
+						{:else}
+							<rect x={card.x + inset} y={card.y + inset} width={card.size - 2 * inset} height={card.size - 2 * inset} class="card-empty" />
+							<text x={card.x + card.size / 2} y={card.y + card.size / 2} font-size={card.size * 0.11} class="card-none">pas de photo</text>
+						{/if}
+						<text
+							x={card.x + card.size / 2}
+							y={card.y + card.size + card.size * (CARD_RATIO - 1) * 0.62}
+							font-size={fitHand(card.label, card.size * 0.92, card.size * 0.17)}
+							class="card-label">{card.label}</text
+						>
+					</g>
+				{/each}
 			{/if}
 
 			<!-- La forme en cours de geste -->
@@ -972,6 +1198,28 @@
 				<text x={label.x} y={label.y} font-size={px(11)} stroke-width={px(3)} class="length">{label.text}</text>
 			{/each}
 		</svg>
+
+		<!--
+			Par-dessus le dessin, en pixels fixes (ils ne grossissent pas au zoom) :
+			l'échelle en bas à droite, comme sur un plan, et la flèche du nord.
+			aria-hidden : du décor pour un lecteur d'écran.
+		-->
+		<div class="scale" aria-hidden="true">
+			<span class="scale-bar" style="width: {scaleBar.px}px"></span>
+			<span class="scale-text">{scaleBar.text}</span>
+		</div>
+		{#if north !== null && northLetter}
+			<div class="north" aria-hidden="true">
+				<!-- L'aiguille tourne de `north` degrés autour du centre (12, 12) -->
+				<svg viewBox="0 0 24 24" width="44" height="44">
+					<g transform="rotate({north} 12 12)">
+						<path d="M12 3 L15.5 13 L12 11 L8.5 13 Z" class="needle" />
+						<path d="M12 21 L15.5 13 L12 11 L8.5 13 Z" class="needle-tail" />
+					</g>
+				</svg>
+				<span class="north-letter" style="left: {northLetter.x}px; top: {northLetter.y}px">N</span>
+			</div>
+		{/if}
 	</div>
 </div>
 
@@ -994,7 +1242,8 @@
 		color: white;
 	}
 
-	svg {
+	/* .drawing : le grand dessin du plan (pas la petite flèche du nord) */
+	svg.drawing {
 		/* Sans zoom, un doigt fait défiler la page verticalement (pan-y) ; le pincement
 		   à deux doigts reste pour le plan */
 		touch-action: pan-y;
@@ -1002,20 +1251,21 @@
 		width: 100%;
 		height: auto;
 		max-height: 75vh; /* sur ordinateur, le plan entier tient à l'écran */
-		background: var(--card);
-		border: 1px solid var(--border);
+		background: var(--card); /* une feuille crème posée sur le kraft */
+		border: 1px solid #d8c9ac;
 		border-radius: var(--radius);
+		box-shadow: var(--sheet-shadow);
 		user-select: none; /* pas de sélection de texte en glissant */
 	}
 	/*
 		touch-action: none empêche le doigt de faire défiler la page : utile quand on
 		trace, ou quand on a zoomé et que glisser déplace la vue.
 	*/
-	svg.editing {
+	svg.drawing.editing {
 		touch-action: none;
 		cursor: crosshair;
 	}
-	svg.grab {
+	svg.drawing.grab {
 		touch-action: none;
 		cursor: grab;
 	}
@@ -1032,10 +1282,14 @@
 		vector-effect: non-scaling-stroke;
 	}
 
+	/* Le motif des hachures garde ses épaisseurs en mètres (pas de non-scaling-stroke) */
+	.hatch {
+		vector-effect: none;
+	}
+
 	.ground {
-		fill: #f3f0e4;
-		stroke: var(--muted);
-		stroke-width: 1.5;
+		fill: #f7efdc;
+		stroke: none;
 	}
 	/* La grille et le trait du contour sont du décor : pointer-events: none laisse
 	   passer les touchers jusqu'à la zone ou au terrain qui est dessous */
@@ -1050,6 +1304,12 @@
 		stroke-width: 2;
 		pointer-events: none;
 	}
+	/* Hors édition : un trait d'encre brune, aux angles arrondis */
+	.limit.ink {
+		stroke: #4a3826;
+		stroke-width: 2.4;
+		stroke-linejoin: round;
+	}
 	.magnet {
 		fill: none;
 		stroke: #2f8a3a;
@@ -1057,40 +1317,34 @@
 		pointer-events: none;
 	}
 
-	/* Zones : la couleur dit l'exposition */
+	/* Zones : la couleur dit l'exposition, en lavis léger (sans bordure) ;
+	   en édition, un trait fin pour voir où l'on trace */
 	.zone {
+		stroke: none;
+		fill-opacity: 0.75;
+	}
+	svg.drawing.editing .zone {
 		stroke: #bdb39c;
 		stroke-width: 1;
+		fill-opacity: 1;
 	}
 	.zone.sun {
-		fill: #f6e7ae;
+		fill: #f3d98f;
 	}
 	.zone.part_shade {
-		fill: #e3e9c9;
+		fill: #cfdcae;
 	}
 	.zone.shade {
-		fill: #cfdcd2;
+		fill: #adc8bb;
 	}
 	.zone.none {
-		fill: #ece7da;
+		fill: #e5dac2;
 	}
 
-	/* Emplacements : couleur de terre ou de terre cuite */
+	/* Emplacements : hachurés (le motif est donné par drawShape), trait d'encre */
 	.location {
-		stroke: #7a5c3e;
-		stroke-width: 1;
-	}
-	.location.ground {
-		fill: #d6bc94;
-	}
-	.location.raised_bed {
-		fill: #c49a6c;
-	}
-	.location.pot {
-		fill: #d08860;
-	}
-	.location.other {
-		fill: #c8c0b2;
+		stroke: #6b5236;
+		stroke-width: 1.2;
 	}
 
 	/* Plantations : vert plein si en place, pointillés si prévue */
@@ -1099,10 +1353,10 @@
 		stroke-width: 1;
 	}
 	.planting.active {
-		fill: rgba(63, 107, 58, 0.55);
+		fill: rgba(46, 91, 56, 0.55);
 	}
 	.planting.planned {
-		fill: rgba(63, 107, 58, 0.15);
+		fill: rgba(46, 91, 56, 0.15);
 		stroke-dasharray: 4 3;
 		stroke-width: 1.5;
 	}
@@ -1146,28 +1400,128 @@
 		pointer-events: none;
 		font-family: var(--font-body);
 	}
-	.zone-label {
-		fill: var(--muted);
-		font-style: italic;
-	}
+	/* Les noms, écrits à la main, avec un liseré couleur papier pour rester lisibles */
+	.zone-label,
 	.location-label,
-	.planting-label {
-		text-anchor: middle; /* centré horizontalement sur x */
-		fill: var(--ink);
-	}
-	/* Un liseré blanc autour des noms de plantes : lisibles même sur une photo */
-	.planting-label {
-		font-weight: 600;
-		fill: #1f3a1c;
-		stroke: rgba(255, 255, 255, 0.85);
+	.planting-label,
+	.card-label {
+		font-family: var(--font-title);
+		font-weight: 700;
+		stroke: rgba(255, 250, 241, 0.9);
 		stroke-linejoin: round;
 		paint-order: stroke;
+	}
+	.zone-label {
+		fill: #6b5a43;
+	}
+	.location-label {
+		fill: #4a3826;
+	}
+	.planting-label {
+		fill: #22331f;
 	}
 	.thumb {
 		pointer-events: none; /* un toucher sur la photo atteint la plantation dessous */
 	}
-	.planting-label.beside {
-		text-anchor: start; /* à droite du point */
+	.toxic {
+		text-anchor: middle;
+		fill: var(--danger);
+		stroke: #fffaf1;
+		stroke-linejoin: round;
+		paint-order: stroke;
+	}
+
+	/* Les photos autour d'un bac : des polaroïds, reliés aux plantes par un trait */
+	.leader {
+		stroke: #4a3826;
+		stroke-width: 1.2;
+		stroke-dasharray: 4 3;
+		pointer-events: none;
+	}
+	.leader-dot {
+		fill: #4a3826;
+		pointer-events: none;
+	}
+	.card {
+		cursor: pointer;
+		/* une ombre légère sous la carte, comme une photo posée sur le plan */
+		filter: drop-shadow(0 1px 2px rgb(60 40 20 / 0.3));
+	}
+	.card-paper {
+		fill: #fffdf7;
+		stroke: #cdbb9a;
+		stroke-width: 1;
+	}
+	.card-paper.chosen {
+		stroke: #b3361f;
+		stroke-width: 3;
+	}
+	.card-empty {
+		fill: #efe6d4;
+	}
+	.card-none {
+		text-anchor: middle;
+		fill: var(--muted);
+	}
+	.card-label {
+		text-anchor: middle;
+		fill: #2a251f;
+		stroke: none;
+	}
+
+	/* L'échelle, en bas à droite, et la flèche du nord, en haut à droite */
+	.frame {
+		position: relative; /* les éléments en position: absolute se placent par rapport à lui */
+	}
+	.scale {
+		position: absolute;
+		right: 10px;
+		bottom: 10px;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 1px;
+		padding: 2px 4px;
+		background: rgb(255 250 241 / 0.8);
+		border-radius: 4px;
+		pointer-events: none;
+	}
+	/* Un trait avec deux petits « pieds » aux bouts : border sans le haut */
+	.scale-bar {
+		display: block;
+		height: 6px;
+		border: 2px solid #4a3826;
+		border-top: none;
+	}
+	.scale-text {
+		font-size: 0.8rem;
+		font-weight: 600;
+		color: #4a3826;
+	}
+	.north {
+		position: absolute;
+		top: 14px;
+		right: 14px;
+		width: 44px;
+		height: 44px;
+		pointer-events: none;
+	}
+	.needle {
+		fill: #4a3826;
+	}
+	.needle-tail {
+		fill: #fffaf1;
+		stroke: #4a3826;
+		stroke-width: 1;
+	}
+	.north-letter {
+		position: absolute;
+		transform: translate(-50%, -50%); /* centré sur le point calculé */
+		font-family: var(--font-title);
+		font-size: 1.15rem;
+		font-weight: 700;
+		color: #4a3826;
+		line-height: 1;
 	}
 	.length {
 		text-anchor: middle;

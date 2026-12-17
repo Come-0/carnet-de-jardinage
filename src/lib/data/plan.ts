@@ -42,6 +42,7 @@ export type GardenPlanData = {
 	width: number | null; // largeur du cadre en mètres (null = pas encore saisie)
 	length: number | null; // longueur en mètres
 	outline: Point[] | null; // contour du jardin ; null = tout le cadre (07_contour.sql)
+	north: number | null; // direction du nord en degrés (0 = en haut) ; null = non indiquée (11_nord_du_plan.sql)
 	zones: PlanZone[];
 	locations: PlanLocation[];
 	plantings: PlanPlanting[];
@@ -62,7 +63,7 @@ export async function loadPlan(gardenId: string): Promise<GardenPlanData> {
 	const [garden, zones, locations, plantings] = await Promise.all([
 		supabase
 			.from('gardens')
-			.select('plan_width_m, plan_length_m, plan_outline')
+			.select('plan_width_m, plan_length_m, plan_outline, plan_north')
 			.eq('id', gardenId)
 			.single(),
 		supabase.from('zones').select('id, name, exposure, shape').eq('garden_id', gardenId).order('name'),
@@ -88,6 +89,7 @@ export async function loadPlan(gardenId: string): Promise<GardenPlanData> {
 		width: garden.data.plan_width_m,
 		length: garden.data.plan_length_m,
 		outline: garden.data.plan_outline,
+		north: garden.data.plan_north ?? null,
 		zones: zones.data,
 		locations: locations.data,
 		// On ne garde que les champs utiles, avec le nom déjà composé
@@ -141,6 +143,12 @@ export async function savePlanSize(gardenId: string, width: number, length: numb
 // Enregistre le contour du jardin (null pour revenir au rectangle)
 export async function savePlanOutline(gardenId: string, outline: Point[] | null): Promise<void> {
 	const { error } = await supabase.from('gardens').update({ plan_outline: outline }).eq('id', gardenId);
+	if (error) throw new Error(error.message);
+}
+
+// Enregistre la direction du nord sur le plan (null : ne plus l'afficher)
+export async function savePlanNorth(gardenId: string, north: number | null): Promise<void> {
+	const { error } = await supabase.from('gardens').update({ plan_north: north }).eq('id', gardenId);
 	if (error) throw new Error(error.message);
 }
 

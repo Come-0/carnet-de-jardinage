@@ -114,8 +114,9 @@
 <style>
 	.month {
 		margin: 1.25rem 0 0.25rem;
-		color: var(--muted);
-		font-size: 0.9rem;
+		color: var(--title-ink);
+		font-family: var(--font-title);
+		font-size: 1.4rem;
 		text-transform: capitalize; /* « Décembre 2026 » */
 	}
 	/* Une frise : un trait vertical à gauche, les événements accrochés dessus */

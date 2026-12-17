@@ -93,8 +93,10 @@
 	.switcher select {
 		margin: 0;
 		font-family: var(--font-title);
-		font-size: 1.5rem;
-		line-height: 1.2;
+		font-weight: 700;
+		font-size: 2.1rem;
+		line-height: 1.1;
+		color: var(--title-ink);
 	}
 	.switcher select {
 		width: auto;

@@ -9,6 +9,7 @@
 	import { currentGardenId } from '#lib/gardens.svelte.ts';
 	import Icon from './Icon.svelte';
 	import QuickActions from './QuickActions.svelte';
+	import { sectionOf } from '#lib/sections.ts';
 
 	// Le jardin visé par Jardin et Journal : celui de la page affichée
 	// (page.params.id existe sur les pages /jardins/[id]/…), sinon le jardin en cours
@@ -23,20 +24,8 @@
 		gardenId ? resolve('/jardins/[id]/journal', { id: gardenId }) : resolve('/')
 	);
 
-	// Quel bouton est « allumé » ? On regarde le début de l'adresse.
-	// Les réglages d'un jardin et le catalogue se trouvent dans « Plus ».
-	const section = $derived.by(() => {
-		if (path.includes('/journal')) return 'journal';
-		if (path.startsWith(resolve('/graines'))) return 'graines';
-		if (
-			path.startsWith(resolve('/plus')) ||
-			path.startsWith(resolve('/catalogue')) ||
-			path.includes('/reglages')
-		) {
-			return 'plus';
-		}
-		return 'jardin';
-	});
+	// Quel bouton est « allumé » ? Voir sections.ts
+	const section = $derived(sectionOf(path));
 </script>
 
 <nav class="bottom-nav" aria-label="Navigation principale">
@@ -80,8 +69,11 @@
 		/* env(safe-area-inset-bottom) : la marge sous la barre des gestes de l'iPhone */
 		height: var(--nav-height);
 		padding-bottom: env(safe-area-inset-bottom);
-		background: var(--card);
-		border-top: 1px solid var(--border);
+		/* Couleur kraft, comme la couverture du carnet */
+		background: var(--kraft);
+		/* view-transition-name : pendant un changement de page, la barre reste
+		   immobile au lieu de glisser avec la page */
+		view-transition-name: bottom-nav;
 	}
 	.bottom-nav a {
 		display: flex;
@@ -91,13 +83,16 @@
 		gap: 0.1rem;
 		min-width: 64px;
 		min-height: 52px;
-		color: var(--muted);
+		color: #3d2e1e;
 		font-size: 0.75rem;
 		font-weight: 600;
 		text-decoration: none;
+		border-radius: 10px;
 	}
+	/* La section affichée : un onglet clair qui ressort de la couverture */
 	.bottom-nav a.active {
 		color: var(--accent);
+		background: var(--card);
 	}
 	/* Le « + » : un rond plein, qui dépasse un peu au-dessus de la barre */
 	.add {
@@ -124,8 +119,7 @@
 			justify-content: flex-start;
 			gap: 0.75rem;
 			padding: 1.25rem 0;
-			border-top: none;
-			border-right: 1px solid var(--border);
+			border-right: 1px solid #a5835a;
 		}
 		.add {
 			order: -1; /* le « + » passe en tête de colonne */

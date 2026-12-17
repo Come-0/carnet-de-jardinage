@@ -52,6 +52,7 @@
 		justify-content: center;
 		padding: 0 1rem;
 		pointer-events: none; /* le vide autour ne bloque pas les touchers */
+		view-transition-name: undo-bar; /* reste en place quand la page change */
 	}
 	p {
 		pointer-events: auto;

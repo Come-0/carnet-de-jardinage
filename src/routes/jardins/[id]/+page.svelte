@@ -17,6 +17,7 @@
 	import {
 		loadPlan,
 		savePlanSize,
+		savePlanNorth,
 		savePlanOutline,
 		saveShape,
 		isIndoor,
@@ -67,6 +68,30 @@
 	// Formulaire des dimensions
 	let widthInput = $state<number | null>(null);
 	let lengthInput = $state<number | null>(null);
+
+	// Où est le nord sur le plan : en degrés (0 = en haut), ou null (pas de flèche)
+	const northChoices = [
+		{ value: 0, label: 'en haut' },
+		{ value: 45, label: 'en haut à droite' },
+		{ value: 90, label: 'à droite' },
+		{ value: 135, label: 'en bas à droite' },
+		{ value: 180, label: 'en bas' },
+		{ value: 225, label: 'en bas à gauche' },
+		{ value: 270, label: 'à gauche' },
+		{ value: 315, label: 'en haut à gauche' }
+	];
+
+	// Enregistré dès qu'on choisit dans le menu
+	async function saveNorth(value: number | null) {
+		if (!plan) return;
+		try {
+			await savePlanNorth(gardenId, value);
+			plan.north = value;
+			message = value === null ? 'Flèche du nord retirée.' : 'Nord enregistré.';
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
 
 	// Un pot posé dans une autre zone : on propose d'enregistrer le déplacement
 	let pendingMove = $state<{ location: PlanLocation; zone: PlanZone } | null>(null);
@@ -567,16 +592,24 @@
 				onpoint={handlePoint}
 				onpolygon={savePolygon}
 				photos={plan.photos}
+				north={plan.north}
+				callouts
 			/>
 
-		<p class="legend">
-			<span class="swatch sun"></span> Plein soleil
-			<span class="swatch part_shade"></span> Mi-ombre
-			<span class="swatch shade"></span> Ombre
-			<span class="swatch active"></span> En place
-			<span class="swatch planned"></span> Prévue
-			· 1 carreau = 1 m
-		</p>
+		<!-- La légende, repliée : les zones portent leur nom, les couleurs parlent d'elles-mêmes -->
+		<details class="legend">
+			<summary>Légende</summary>
+			<p>
+				<span class="swatch sun"></span> Plein soleil
+				<span class="swatch part_shade"></span> Mi-ombre
+				<span class="swatch shade"></span> Ombre
+				<span class="swatch bac"></span> Bac ou pot
+				<span class="swatch active"></span> Plante en place
+				<span class="swatch planned"></span> Prévue
+				<span class="toxic-mark">⚠</span> Toxique ou irritante
+			</p>
+			<p class="hint">Touche un bac pour voir les photos de ses plantes autour.</p>
+		</details>
 		{#if !editing}
 			<!-- Dessiner le plan est rare : un bouton discret, sous le plan -->
 			<p class="edit-row">
@@ -685,8 +718,21 @@
 		</p>
 	{/if}
 
-	<details>
-		<summary>Taille du cadre</summary>
+	<details class="fold">
+		<summary>Cadre et nord du plan</summary>
+		<div class="fold-body">
+		<label class="north-choice">
+			Où est le nord sur le plan ?
+			<select
+				value={plan.north ?? ''}
+				onchange={(event) => saveNorth(event.currentTarget.value === '' ? null : Number(event.currentTarget.value))}
+			>
+				<option value="">Non indiqué (pas de flèche)</option>
+				{#each northChoices as choice (choice.value)}
+					<option value={choice.value}>{choice.label}</option>
+				{/each}
+			</select>
+		</label>
 		<form onsubmit={saveSize}>
 			<p class="hint">Le rectangle qui contient tout le jardin. Sa vraie forme se trace avec « Contour du jardin ».</p>
 			<label>
@@ -699,6 +745,7 @@
 			</label>
 			<button type="submit">Enregistrer</button>
 		</form>
+		</div>
 	</details>
 {/if}
 
@@ -812,8 +859,26 @@
 	}
 
 	.legend {
+		margin: 0.4rem 0;
 		font-size: 0.85rem;
 		color: var(--muted);
+	}
+	.legend summary {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		cursor: pointer;
+		font-weight: 600;
+	}
+	.legend p {
+		margin: 0 0 0.3rem;
+	}
+	.toxic-mark {
+		color: var(--danger);
+		margin-left: 0.4rem;
+	}
+	.north-choice {
+		margin: 0.75rem 0;
 	}
 	.swatch {
 		display: inline-block;
@@ -824,19 +889,23 @@
 		margin-left: 0.4rem;
 	}
 	.swatch.sun {
-		background: #f6e7ae;
+		background: #f3d98f;
 	}
 	.swatch.part_shade {
-		background: #e3e9c9;
+		background: #cfdcae;
 	}
 	.swatch.shade {
-		background: #cfdcd2;
+		background: #adc8bb;
+	}
+	/* Les hachures du bac : un dégradé « en escalier » qui alterne deux couleurs */
+	.swatch.bac {
+		background: repeating-linear-gradient(45deg, #dcc39a 0 3px, #a9855a 3px 4px);
 	}
 	.swatch.active {
-		background: rgba(63, 107, 58, 0.55);
+		background: rgba(46, 91, 56, 0.55);
 	}
 	.swatch.planned {
-		background: rgba(63, 107, 58, 0.15);
+		background: rgba(46, 91, 56, 0.15);
 		border: 1.5px dashed var(--accent);
 	}
 </style>

@@ -1,21 +1,28 @@
 /*
 	Apparence de toute l'appli, réunie dans ce seul fichier.
 
+	Le style « carnet de terrain » : papier kraft clair, titres écrits à la main
+	(police Caveat, installée avec l'appli : voir +layout.svelte), texte courant
+	dans la police du téléphone, pour rester lisible.
+
 	Les couleurs, polices et arrondis sont des « variables CSS » (--nom),
 	définies une fois dans :root puis réutilisées partout avec var(--nom).
-	Pour changer l'allure de l'appli (le futur style « carnet »), c'est
-	surtout ce premier bloc qu'on modifiera.
+	Contrastes vérifiés : au moins 4,5:1 pour le texte (norme WCAG AA).
 */
 :root {
-	--paper: #faf7f0; /* fond de page, couleur papier */
-	--card: #ffffff; /* fond des formulaires */
-	--ink: #2a2a26; /* texte */
-	--muted: #6c6a63; /* texte secondaire */
-	--accent: #3f6b3a; /* vert des liens et des boutons */
-	--border: #d9d2c3; /* traits et bordures */
+	--paper: #f2ebdd; /* fond de page, papier kraft clair */
+	--card: #fffaf1; /* fond des formulaires et des listes : une feuille posée dessus */
+	--ink: #2a251f; /* texte, brun très foncé */
+	--title-ink: #4a3826; /* encre des titres manuscrits */
+	--muted: #665c4d; /* texte secondaire */
+	--accent: #2e5b38; /* vert des liens et des boutons */
+	--border: #c9b99c; /* traits et bordures */
+	--kraft: #b8966a; /* couverture : barre du bas, traits sous les titres */
 	--radius: 8px; /* arrondi des coins */
 	--font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-	--font-title: Georgia, 'Times New Roman', serif; /* titres un peu « carnet » */
+	--font-title: 'Caveat Variable', 'Segoe Print', cursive; /* titres écrits à la main */
+	/* Une ombre très douce : les feuilles semblent posées sur le papier */
+	--sheet-shadow: 0 1px 2px rgb(70 50 20 / 0.08), 0 3px 10px rgb(70 50 20 / 0.05);
 	--danger: #a32a14; /* rouge des suppressions */
 	/* La barre de navigation : hauteur en bas (téléphone), largeur à gauche (ordinateur).
 	   env(safe-area-inset-bottom) : la marge sous la barre des gestes de l'iPhone. */
@@ -126,8 +133,9 @@ button.small {
 	padding: 0;
 	margin: 0.5rem 0;
 	background: var(--card);
-	border: 1px solid var(--border);
+	border: 1px solid #d8c9ac;
 	border-radius: var(--radius);
+	box-shadow: var(--sheet-shadow);
 }
 .rows > li {
 	margin: 0;
@@ -154,7 +162,7 @@ button.small {
 	cursor: pointer;
 }
 .row-link:hover {
-	background: #f3efe4;
+	background: #f6efe1;
 }
 /* Le texte de la ligne prend la place disponible, le chevron reste à droite */
 .row-link .grow {
@@ -181,8 +189,9 @@ button.small {
 details.fold {
 	margin: 0.75rem 0;
 	background: var(--card);
-	border: 1px solid var(--border);
+	border: 1px solid #d8c9ac;
 	border-radius: var(--radius);
+	box-shadow: var(--sheet-shadow);
 }
 details.fold > summary {
 	display: flex;
@@ -215,28 +224,38 @@ details.fold > .fold-body > form {
 	font-weight: 600;
 }
 
-/* --- Titres et textes --- */
+/* --- Titres et textes ---
+   Les titres sont « écrits à la main » ; le reste garde une police lisible. */
 h1,
 h2 {
 	font-family: var(--font-title);
-	font-weight: normal;
-	line-height: 1.2;
+	font-weight: 700;
+	line-height: 1.05;
+	color: var(--title-ink);
 }
 
 h1 {
-	font-size: 1.8rem;
-	margin: 0.5rem 0 1rem;
+	font-size: 2.15rem;
+	margin: 0.2rem 0 0.6rem;
 }
 
+/*
+	Sous chaque h2, un trait de stylo un peu irrégulier : un petit dessin SVG
+	glissé en image de fond (data: = le dessin écrit directement dans l'adresse).
+	preserveAspectRatio='none' l'étire sur toute la largeur ; vector-effect garde
+	l'épaisseur du trait constante malgré l'étirement.
+*/
 h2 {
-	font-size: 1.35rem;
-	margin: 2rem 0 0.5rem;
-	padding-bottom: 0.2rem;
-	border-bottom: 1px solid var(--border);
+	font-size: 1.85rem;
+	margin: 1.4rem 0 0.4rem;
+	padding-bottom: 0.25rem;
+	background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 6' preserveAspectRatio='none'%3E%3Cpath d='M1 3.6 C 40 1.9, 85 4.7, 125 3.1 S 205 2, 245 3.7 S 290 2.6, 299 3.2' fill='none' stroke='%23b8966a' stroke-width='2' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E")
+		left bottom / 100% 6px no-repeat;
 }
 
 h3 {
 	font-size: 1.05rem;
+	color: var(--title-ink);
 	margin: 1.25rem 0 0.25rem;
 }
 
@@ -264,8 +283,9 @@ form {
 	margin: 1rem 0;
 	padding: 1rem;
 	background: var(--card);
-	border: 1px solid var(--border);
+	border: 1px solid #d8c9ac;
 	border-radius: var(--radius);
+	box-shadow: var(--sheet-shadow);
 }
 
 /* L'étiquette au-dessus de sa case */
@@ -373,4 +393,64 @@ button.danger-button {
 }
 .danger p {
 	margin: 0.3rem 0 0;
+}
+
+/* =============================================================
+   Les changements de page (voir onNavigate dans +layout.svelte)
+   =============================================================
+   Le navigateur prend une « photo » de l'ancienne page et de la nouvelle,
+   puis anime l'une vers l'autre : ::view-transition-old(root) est l'ancienne,
+   ::view-transition-new(root) la nouvelle.
+   - data-transition="forward" / "back" : on change de section (Jardin →
+     Journal…) ; la page glisse sur le côté comme une page qu'on tourne ;
+   - sinon : un simple fondu.
+   Si le téléphone demande de réduire les animations, +layout.svelte n'en lance
+   aucune ; la règle @media ci-dessous est une deuxième sécurité. */
+::view-transition-old(root),
+::view-transition-new(root) {
+	animation-duration: 180ms;
+}
+:root[data-transition='forward']::view-transition-old(root) {
+	animation: 260ms ease-in both page-out-left;
+}
+:root[data-transition='forward']::view-transition-new(root) {
+	animation: 260ms ease-out both page-in-right;
+}
+:root[data-transition='back']::view-transition-old(root) {
+	animation: 260ms ease-in both page-out-right;
+}
+:root[data-transition='back']::view-transition-new(root) {
+	animation: 260ms ease-out both page-in-left;
+}
+/* Les @keyframes décrivent les étapes d'une animation, de « from » à « to » */
+@keyframes page-out-left {
+	to {
+		transform: translateX(-30%);
+		opacity: 0;
+	}
+}
+@keyframes page-in-right {
+	from {
+		transform: translateX(30%);
+		opacity: 0;
+	}
+}
+@keyframes page-out-right {
+	to {
+		transform: translateX(30%);
+		opacity: 0;
+	}
+}
+@keyframes page-in-left {
+	from {
+		transform: translateX(-30%);
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	::view-transition-group(*),
+	::view-transition-old(*),
+	::view-transition-new(*) {
+		animation: none !important;
+	}
 }
