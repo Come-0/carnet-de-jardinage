@@ -12,8 +12,11 @@
 	la page de ce qui se passe (une forme touchée, tracée, un point du contour…).
 
 	Les gestes :
+	- partout : deux doigts pincent pour zoomer et glissent pour déplacer la vue ;
+	  à la souris, Ctrl + molette zoome et le clic molette déplace la vue ;
 	- consultation : toucher une forme la sélectionne ; si l'on a zoomé, glisser
 	  déplace la vue ;
+	- édition : le bouton « Déplacer la vue » fait glisser la vue au lieu de dessiner ;
 	- édition : glisser trace une forme pour l'élément choisi ; dans sa forme, on la
 	  déplace ; sur une poignée blanche, on la redimensionne ;
 	- polygone (contour du jardin, zone tracée point par point) : chaque clic pose
@@ -38,6 +41,9 @@
 		fitFont,
 		toAbsolute,
 		sides,
+		tidy,
+		closestOnSegment,
+		cornersOf,
 		SNAP,
 		type Shape,
 		type Point
@@ -297,15 +303,128 @@
 	// Convertit la position du pointeur (en pixels à l'écran) en mètres sur le plan.
 	// getScreenCTM() donne la transformation « mètres → pixels » appliquée au dessin ;
 	// .inverse() fait le chemin inverse.
-	function rawPoint(event: PointerEvent | WheelEvent): Point {
+	function clientToPlan(clientX: number, clientY: number): Point {
 		const matrix = svg!.getScreenCTM()!.inverse();
-		const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix);
+		const p = new DOMPoint(clientX, clientY).matrixTransform(matrix);
 		return { x: p.x, y: p.y };
 	}
-	// La même chose, aimantée à 10 cm et gardée dans le cadre
-	function pointerToPlan(event: PointerEvent): Point {
+	function rawPoint(event: PointerEvent | WheelEvent): Point {
+		return clientToPlan(event.clientX, event.clientY);
+	}
+
+	// --- L'aimant ---
+	// Quand on trace une zone ou le contour, un point posé près d'un bord du jardin
+	// ou d'une autre zone s'y colle : d'abord sur un sommet (à moins de 12 pixels),
+	// sinon sur un côté (à moins de 10 pixels). Les zones se touchent ainsi sans trou.
+	type Segment = { a: Point; b: Point };
+	// Les côtés d'un polygone fermé : chaque point relié au suivant (le dernier au premier)
+	function edgesOf(points: Point[]): Segment[] {
+		return points.map((a, i) => ({ a, b: points[(i + 1) % points.length] }));
+	}
+	const frameCorners = $derived<Point[]>([
+		{ x: 0, y: 0 },
+		{ x: width, y: 0 },
+		{ x: width, y: length },
+		{ x: 0, y: length }
+	]);
+	const magnetSegments = $derived.by((): Segment[] => {
+		if (!editing || (selected?.kind !== 'zones' && selected?.kind !== 'outline')) return [];
+		// Le bord du jardin : le contour (ou le cadre) ; pour le contour lui-même, le cadre
+		const border = selected.kind === 'outline' ? frameCorners : (outline ?? frameCorners);
+		const result = edgesOf(border);
+		for (const zone of placedZones) {
+			if (selected.kind === 'zones' && zone.id === selected.id) continue; // pas sur elle-même
+			const corners = cornersOf(zone.shape!);
+			if (corners.length > 0) result.push(...edgesOf(corners));
+		}
+		return result;
+	});
+	function magnet(raw: Point): Point | null {
+		let best: Point | null = null;
+		let bestDistance = px(12);
+		for (const { a } of magnetSegments) {
+			const d = distance(a, raw);
+			if (d < bestDistance) [best, bestDistance] = [a, d];
+		}
+		if (best) return best;
+		bestDistance = px(10);
+		for (const { a, b } of magnetSegments) {
+			const q = closestOnSegment(a, b, raw);
+			const d = distance(q, raw);
+			if (d < bestDistance) [best, bestDistance] = [q, d];
+		}
+		return best;
+	}
+	// Le point aimanté en ce moment (affiché comme un rond vert), ou null
+	let magnetPoint = $state<Point | null>(null);
+
+	// La position du pointeur sur le plan, aimantée (à un bord si useMagnet, sinon
+	// à la grille de 10 cm) et gardée dans le cadre
+	function pointerToPlan(event: PointerEvent, useMagnet = false): Point {
 		const p = rawPoint(event);
+		const stuck = useMagnet ? magnet(p) : null;
+		magnetPoint = stuck;
+		if (stuck) return { x: tidy(clamp(stuck.x, 0, width)), y: tidy(clamp(stuck.y, 0, length)) };
 		return { x: snap(clamp(p.x, 0, width)), y: snap(clamp(p.y, 0, length)) };
+	}
+
+	// --- Deux doigts ---
+	// Les doigts posés sur le plan : identifiant du pointeur → position à l'écran.
+	// (Une Map ordinaire, pas un $state : rien à redessiner quand elle change.)
+	const touches = new Map<number, { x: number; y: number }>();
+	// Le pincement en cours : écart et milieu des doigts au départ, vue et échelle
+	// de départ, et le point du plan qui était sous le milieu des doigts
+	let pinch: {
+		distance: number;
+		middle: { x: number; y: number };
+		view0: View;
+		scale0: number;
+		anchor: Point;
+	} | null = null;
+	let pinched = false; // un pincement a eu lieu : la fin du geste ne plante ni ne sélectionne rien
+
+	// En édition : le doigt ou la souris déplace la vue au lieu de dessiner
+	let navigating = $state(false);
+
+	function startPinch() {
+		const [a, b] = [...touches.values()];
+		// On annule ce que le premier doigt avait commencé (un tracé, un déplacement…)
+		drag = null;
+		draft = null;
+		vertexEdit = null;
+		magnetPoint = null;
+		pinched = true;
+		const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+		pinch = {
+			distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+			middle,
+			view0: view,
+			scale0: scale,
+			anchor: clientToPlan(middle.x, middle.y)
+		};
+	}
+
+	function updatePinch() {
+		if (!pinch) return;
+		const [a, b] = [...touches.values()];
+		const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+		// L'écart des doigts dit le zoom : deux fois plus écartés, deux fois plus près.
+		// Borné : pas plus loin que tout le jardin, pas plus près que 60 cm de large.
+		const factor = clamp(
+			Math.hypot(b.x - a.x, b.y - a.y) / pinch.distance,
+			pinch.view0.w / fullView.w,
+			pinch.view0.w / 0.6
+		);
+		const newScale = pinch.scale0 * factor; // pixels par mètre après le zoom
+		const { anchor, view0 } = pinch;
+		// Le point du plan qui était sous les doigts y reste (zoom autour de lui), et la
+		// vue suit le déplacement du milieu des doigts
+		view = {
+			x: anchor.x - (anchor.x - view0.x) / factor - (middle.x - pinch.middle.x) / newScale,
+			y: anchor.y - (anchor.y - view0.y) / factor - (middle.y - pinch.middle.y) / newScale,
+			w: view0.w / factor,
+			h: view0.h / factor
+		};
 	}
 
 	// « Capturer » le pointeur : on continue à recevoir ses mouvements même s'il
@@ -315,22 +434,35 @@
 	}
 
 	function handlePointerDown(event: PointerEvent) {
-		if (!editing) {
+		if (event.pointerType === 'touch') {
+			touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+			if (touches.size === 2) {
+				capture(event);
+				startPinch(); // un deuxième doigt : on zoome et on déplace, on ne dessine pas
+				return;
+			}
+			if (touches.size > 2) return;
+		}
+		// Clic molette (bouton du milieu), ou bouton « Déplacer la vue » : on déplace la vue
+		const panOnly = event.button === 1 || (editing && navigating);
+		if (!editing || panOnly) {
 			// Consultation : un toucher, ou un glissement pour déplacer la vue
 			drag = {
 				mode: 'pan',
 				startX: event.clientX,
 				startY: event.clientY,
 				view0: view,
-				target: event.target,
+				target: panOnly ? null : event.target, // null : un simple toucher ne sélectionne rien
 				moved: false
 			};
-			if (zoomed) capture(event);
+			if (zoomed || panOnly) capture(event);
+			if (panOnly) event.preventDefault();
 			return;
 		}
 		event.preventDefault();
 		const raw = rawPoint(event); // pour viser les poignées, sans aimantation
-		const p = pointerToPlan(event);
+		// L'aimant sert aux zones et au contour, sauf quand on les déplace en entier
+		const p = pointerToPlan(event, true);
 
 		if (polygonDraft) {
 			// Tracé d'un polygone : chaque clic pose un sommet ; cliquer sur le premier ferme
@@ -370,7 +502,7 @@
 				return;
 			}
 			if (contains(current, raw)) {
-				drag = { mode: 'move', start: p, original: current };
+				drag = { mode: 'move', start: pointerToPlan(event), original: current };
 				capture(event);
 				return;
 			}
@@ -382,7 +514,13 @@
 	}
 
 	function handlePointerMove(event: PointerEvent) {
-		if (editing && polygonDraft) hover = pointerToPlan(event);
+		if (touches.has(event.pointerId)) touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+		if (pinch) {
+			if (touches.size >= 2) updatePinch();
+			return;
+		}
+		if (pinched) return; // le doigt qui reste après un pincement ne fait rien
+		if (editing && polygonDraft && !navigating) hover = pointerToPlan(event, true);
 		if (!drag) return;
 		if (drag.mode === 'pan') {
 			const dx = event.clientX - drag.startX;
@@ -394,7 +532,7 @@
 			view = { ...drag.view0, x: drag.view0.x - dx / scale, y: drag.view0.y - dy / scale };
 			return;
 		}
-		const p = pointerToPlan(event);
+		const p = pointerToPlan(event, drag.mode !== 'move');
 		if (drag.mode === 'vertex') {
 			const index = drag.index;
 			vertexEdit = drag.points.map((point, i) => (i === index ? p : point));
@@ -415,13 +553,21 @@
 		}
 	}
 
-	function handlePointerUp() {
+	function handlePointerUp(event: PointerEvent) {
+		touches.delete(event.pointerId);
+		if (pinch || pinched) {
+			// Fin d'un pincement : on attend que tous les doigts soient levés
+			if (touches.size < 2) pinch = null;
+			if (touches.size === 0) pinched = false;
+			return;
+		}
+		magnetPoint = null;
 		if (!drag) return;
 		const finished = drag; // le geste qui se termine
 		drag = null;
 
 		if (finished.mode === 'pan') {
-			if (!finished.moved) handleTap(finished.target);
+			if (!finished.moved && finished.target) handleTap(finished.target);
 			return;
 		}
 		if (finished.mode === 'vertex') {
@@ -448,10 +594,14 @@
 		if (result) ondraw?.(result);
 	}
 
-	function handlePointerCancel() {
+	function handlePointerCancel(event: PointerEvent) {
+		touches.delete(event.pointerId);
+		if (touches.size < 2) pinch = null;
+		if (touches.size === 0) pinched = false;
 		drag = null;
 		draft = null;
 		vertexEdit = null;
+		magnetPoint = null;
 	}
 
 	// Un toucher en consultation : chaque forme porte data-kind et data-id ; closest()
@@ -583,6 +733,12 @@
 		<button type="button" class="secondary" onclick={() => zoomButton(1 / 1.5)} aria-label="Dézoomer">−</button>
 		<button type="button" class="secondary" onclick={() => zoomButton(1.5)} aria-label="Zoomer">+</button>
 		<button type="button" class="secondary" onclick={() => (view = fullView)} disabled={!zoomed}>Tout voir</button>
+		{#if editing}
+			<!-- En édition, choisir entre dessiner (ou planter) et déplacer la vue -->
+			<button type="button" class="secondary mode" class:on={navigating} aria-pressed={navigating} onclick={() => (navigating = !navigating)}>
+				{navigating ? '✏️ Revenir au placement' : '✋ Déplacer la vue'}
+			</button>
+		{/if}
 	</div>
 
 	<!-- bind:clientWidth et bind:clientHeight tiennent à jour la taille du dessin en pixels -->
@@ -596,7 +752,7 @@
 			bind:this={svg}
 			viewBox="{view.x} {view.y} {view.w} {view.h}"
 			style="aspect-ratio: {fullView.w} / {fullView.h}"
-			class:grab={zoomed && !editing}
+			class:grab={(zoomed && !editing) || (editing && navigating)}
 			class:editing
 			role="img"
 			aria-label="Plan du jardin"
@@ -604,6 +760,7 @@
 			onpointermove={handlePointerMove}
 			onpointerup={handlePointerUp}
 			onpointercancel={handlePointerCancel}
+			onauxclick={(event) => event.preventDefault()}
 			onwheel={handleWheel}
 		>
 			<!--
@@ -662,9 +819,6 @@
 					<line x1="0" y1={i} x2={width} y2={i} class="grid" />
 				{/each}
 			</g>
-			{#if shownOutline}
-				<polygon points={toSvgPoints(shownOutline)} class="outline" />
-			{/if}
 
 			<!-- Les emplacements -->
 			{#each placedLocations as location (location.id)}
@@ -765,6 +919,13 @@
 				{/if}
 			{/each}
 
+			<!-- Les limites du jardin, par-dessus tout : visibles même sous ce qui déborde -->
+			{#if shownOutline}
+				<polygon points={toSvgPoints(shownOutline)} class="limit" />
+			{:else}
+				<rect x="0" y="0" {width} height={length} class="limit" />
+			{/if}
+
 			<!-- La forme en cours de geste -->
 			{#if draft}
 				{@render drawShape(draft, 'draft', null, false)}
@@ -798,6 +959,11 @@
 				{/each}
 			{/if}
 
+			<!-- Le rond vert : le point vient de se coller à un bord -->
+			{#if magnetPoint}
+				<circle cx={magnetPoint.x} cy={magnetPoint.y} r={px(9)} class="magnet" />
+			{/if}
+
 			<!--
 				Les longueurs. stroke autour du texte, peint dessous (paint-order),
 				fait un liseré blanc qui le rend lisible sur toutes les couleurs.
@@ -815,13 +981,23 @@
 		gap: 0.4rem;
 		margin-bottom: 0.4rem;
 	}
+	.zoom {
+		flex-wrap: wrap;
+	}
 	.zoom button {
 		min-height: 36px;
 		min-width: 44px;
 		padding: 0.3rem 0.7rem;
 	}
+	.zoom .mode.on {
+		background: var(--accent);
+		color: white;
+	}
 
 	svg {
+		/* Sans zoom, un doigt fait défiler la page verticalement (pan-y) ; le pincement
+		   à deux doigts reste pour le plan */
+		touch-action: pan-y;
 		display: block;
 		width: 100%;
 		height: auto;
@@ -868,10 +1044,16 @@
 		stroke-width: 0.5;
 		pointer-events: none;
 	}
-	.outline {
+	.limit {
 		fill: none;
-		stroke: var(--muted);
+		stroke: #6b5a43;
 		stroke-width: 2;
+		pointer-events: none;
+	}
+	.magnet {
+		fill: none;
+		stroke: #2f8a3a;
+		stroke-width: 3;
 		pointer-events: none;
 	}
 

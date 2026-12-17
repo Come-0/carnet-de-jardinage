@@ -3,6 +3,7 @@
 import { supabase } from './supabase';
 import type { Shape } from '#lib/plan-geometry.ts';
 import type { Toxicity } from './catalog.ts';
+import { photoPathsOf, removePhotos } from './photos.ts';
 import type { LocationKind } from './locations';
 import type { Exposure } from './zones';
 
@@ -246,4 +247,14 @@ export async function updatePlantingConditions(
 	const changes = locationChanged ? { ...fields, shape: null } : fields;
 	const { error } = await supabase.from('plantings').update(changes).eq('id', id);
 	if (error) throw new Error(inFrench(error));
+}
+
+// Supprime une plantation. Son journal et ses récoltes partent avec elle (la base
+// s'en charge : « on delete cascade ») ; on efface aussi les photos du stockage.
+// On lit leurs chemins AVANT, puisque les entrées du journal vont disparaître.
+export async function deletePlanting(id: string): Promise<void> {
+	const paths = await photoPathsOf([id]);
+	const { error } = await supabase.from('plantings').delete().eq('id', id);
+	if (error) throw new Error(error.message);
+	await removePhotos(paths);
 }

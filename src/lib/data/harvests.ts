@@ -53,3 +53,9 @@ export function totalsByUnit(
 	// Object.entries transforme le dictionnaire en liste de paires [unité, total]
 	return Object.entries(totals).map(([unit, total]) => ({ unit, total }));
 }
+
+// Supprime une récolte
+export async function deleteHarvest(id: string): Promise<void> {
+	const { error } = await supabase.from('harvests').delete().eq('id', id);
+	if (error) throw new Error(error.message);
+}

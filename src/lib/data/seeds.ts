@@ -125,3 +125,9 @@ export function sowingText(seed: Seed): string {
 export function seedLabel(seed: Seed): string {
 	return varietyLabel({ name: seed.variety_name, species_name: seed.species_name });
 }
+
+// Supprime des graines (pour garder une trace, « Sachet épuisé » suffit)
+export async function deleteSeed(id: string): Promise<void> {
+	const { error } = await supabase.from('seeds').delete().eq('id', id);
+	if (error) throw new Error(error.message);
+}

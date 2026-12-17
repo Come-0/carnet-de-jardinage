@@ -1,5 +1,6 @@
-// Jardins : lire la liste, en créer, les modifier.
+// Jardins : lire la liste, en créer, les modifier, les supprimer.
 import { supabase } from './supabase';
+import { photoPathsOf, removePhotos } from './photos.ts';
 
 // Ce que l'appli manipule pour un jardin
 export type Garden = {
@@ -74,4 +75,18 @@ export async function addMember(gardenId: string, email: string): Promise<void> 
 		member_email: email
 	});
 	if (error) throw new Error(error.message);
+}
+
+// Supprime un jardin et TOUT ce qu'il contient (zones, emplacements, plantations,
+// journal, récoltes…) : la base enchaîne les suppressions (« on delete cascade »).
+// Seul son propriétaire peut le faire (règle gardens_delete). On efface aussi ses photos.
+export async function deleteGarden(id: string): Promise<void> {
+	const { data: plantings, error: readError } = await supabase.from('plantings').select('id').eq('garden_id', id);
+	if (readError) throw new Error(readError.message);
+	const paths = await photoPathsOf(plantings.map((p) => p.id));
+	// .select('id') : la base renvoie les lignes supprimées ; aucune = pas le droit
+	const { data, error } = await supabase.from('gardens').delete().eq('id', id).select('id');
+	if (error) throw new Error(error.message);
+	if (data.length === 0) throw new Error('Seul le propriétaire du jardin peut le supprimer.');
+	await removePhotos(paths);
 }

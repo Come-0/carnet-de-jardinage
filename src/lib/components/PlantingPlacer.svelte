@@ -92,6 +92,12 @@
 	function handleDraw(drawn: Shape) {
 		message = '';
 		const middle = center(drawn);
+		// Le bac ou le pot choisi n'est pas dessiné sur le plan : on ne peut pas y
+		// situer la plantation (et on ne la met pas ailleurs sans prévenir)
+		if (location && !location.shape && !location.covers_garden && !placedLocations.some((l) => contains(l.shape!, middle))) {
+			message = `« ${location.name} » n'est pas encore dessiné sur le plan : la plantation sera simplement dans cet emplacement, sans place précise.`;
+			return;
+		}
 		// L'emplacement visé : l'actuel s'il contient le geste, sinon celui qui le contient
 		// L'emplacement visé : l'actuel s'il contient le geste, sinon le bac ou le pot
 		// qui le contient, sinon le terrain nu (la pleine terre de tout le jardin)
@@ -102,7 +108,9 @@
 					(ground && insideGarden(middle) ? ground : undefined));
 		const reference = target ? referenceShape(target) : null;
 		if (!target || !reference) {
-			message = 'Touche un emplacement : un bac, un pot, de la pleine terre…';
+			message = ground
+				? 'Touche un endroit dans le jardin.'
+				: "Ce point n'est dans aucun bac ni pot dessiné, et ce jardin n'a pas de pleine terre : coche « Pleine terre de tout le jardin » sur un emplacement de pleine terre, dans les réglages.";
 			return;
 		}
 		if (target.id !== locationId) {
@@ -148,6 +156,8 @@
 			Touche l'endroit où tu as planté, ou glisse pour tracer un rang.
 			{#if !shape}Sans cela, la plantation occupe tout l'emplacement.{/if}
 		{/if}
+		<!-- Comment bouger le plan pendant qu'on place une plantation -->
+		<br /><small>Deux doigts : zoomer et déplacer le plan. À la souris : « Déplacer la vue », ou Ctrl + molette.</small>
 	</p>
 	<GardenPlan
 		width={plan.width!}

@@ -1,13 +1,17 @@
 <!--
 	Réglages d'un jardin : le jardin lui-même, ses zones, ses emplacements (avec le
-	déplacement des pots) et ses membres. Tout se modifie avec les boutons « Modifier ».
+	déplacement des pots) et ses membres. Tout se modifie avec les boutons « Modifier »
+	et se supprime avec « Supprimer » (après confirmation).
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
 	import type { PageProps } from './$types';
+	import { session } from '#lib/session.svelte.ts';
 	import {
 		getGarden,
 		updateGarden,
+		deleteGarden,
 		listMembers,
 		addMember,
 		type Garden,
@@ -17,6 +21,7 @@
 		listZones,
 		createZone,
 		updateZone,
+		deleteZone,
 		exposureLabels,
 		type Zone,
 		type Exposure
@@ -25,6 +30,7 @@
 		listLocations,
 		createLocation,
 		updateLocation,
+		deleteLocation,
 		makeGardenGround,
 		clearGardenGround,
 		listSubstrates,
@@ -37,6 +43,7 @@
 	import { today } from '#lib/format.ts';
 	import { refreshGardens } from '#lib/gardens.svelte.ts';
 	import ZoneForm from '#lib/components/ZoneForm.svelte';
+	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 	import LocationForm from '#lib/components/LocationForm.svelte';
 
 	let { params }: PageProps = $props(); // ce que SvelteKit donne à la page
@@ -108,6 +115,50 @@
 			refreshGardens(); // le nom change aussi dans les onglets de l'en-tête
 			editingGarden = false;
 			message = 'Jardin modifié.';
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	// --- Suppressions ---
+	// Données aux boutons de confirmation (onconfirm), qui les appellent après le « Oui »
+	async function handleDeleteZone(zone: Zone) {
+		message = '';
+		try {
+			await deleteZone(zone.id);
+			zones = await listZones(gardenId);
+			locations = await listLocations(gardenId); // leurs emplacements n'ont plus de zone
+			message = `${zone.name} a été supprimée.`;
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	async function handleDeleteLocation(location: GardenLocation) {
+		message = '';
+		try {
+			await deleteLocation(location.id);
+			locations = await listLocations(gardenId);
+			message = `${location.name} a été supprimé.`;
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	// Le jardin entier : seulement pour son propriétaire, et en retapant son nom
+	const isOwner = $derived(
+		members.some((member) => member.user_id === session.user?.id && member.role === 'owner')
+	);
+	let deleteConfirmName = $state('');
+
+	async function handleDeleteGarden(event: SubmitEvent) {
+		event.preventDefault();
+		if (!garden || deleteConfirmName.trim() !== garden.name) return;
+		message = '';
+		try {
+			await deleteGarden(gardenId);
+			await refreshGardens(); // l'onglet du jardin disparaît de l'en-tête
+			await goto(resolve('/'));
 		} catch (error) {
 			message = (error as Error).message;
 		}
@@ -258,9 +309,12 @@
 						<strong>{zone.name}</strong>
 						{#if zone.exposure} · {exposureLabels[zone.exposure]}{/if}
 					</span>
-					<button type="button" class="secondary small" onclick={() => (editingZoneId = zone.id)}>
-						Modifier
-					</button>
+					<span class="row-buttons">
+						<button type="button" class="secondary small" onclick={() => (editingZoneId = zone.id)}>
+							Modifier
+						</button>
+						<ConfirmButton question="Supprimer la zone ?" onconfirm={() => handleDeleteZone(zone)} />
+					</span>
 				{/if}
 			</li>
 		{:else}
@@ -293,9 +347,12 @@
 						{#if location.is_mobile} · mobile{/if}
 						{#if location.covers_garden} · tout le jardin{/if}
 					</span>
-					<button type="button" class="secondary small" onclick={() => (editingLocationId = location.id)}>
-						Modifier
-					</button>
+					<span class="row-buttons">
+						<button type="button" class="secondary small" onclick={() => (editingLocationId = location.id)}>
+							Modifier
+						</button>
+						<ConfirmButton question="Supprimer l'emplacement ?" onconfirm={() => handleDeleteLocation(location)} />
+					</span>
 				{/if}
 			</li>
 		{:else}
@@ -353,6 +410,27 @@
 		</label>
 		<button type="submit" disabled={inviteBusy}>Inviter</button>
 	</form>
+
+	<!-- Supprimer le jardin : réservé au propriétaire, avec une confirmation forte -->
+	{#if isOwner}
+		<details class="danger-zone">
+			<summary>Supprimer ce jardin</summary>
+			<form onsubmit={handleDeleteGarden}>
+				<p>
+					Tout disparaîtra : zones, emplacements, plantations, journal, récoltes et photos. Pense à
+					télécharger une sauvegarde depuis l'accueil avant. Pour confirmer, tape le nom du jardin :
+					<strong>{garden.name}</strong>
+				</p>
+				<label>
+					Nom du jardin
+					<input type="text" bind:value={deleteConfirmName} autocomplete="off" />
+				</label>
+				<button type="submit" class="danger-button" disabled={deleteConfirmName.trim() !== garden.name}>
+					Supprimer le jardin
+				</button>
+			</form>
+		</details>
+	{/if}
 {/if}
 
 {#if message}
@@ -379,9 +457,25 @@
 	.items li > :global(form) {
 		flex: 1;
 	}
-	.buttons {
+	.buttons,
+	.row-buttons {
 		display: flex;
 		gap: 0.5rem;
 		flex-wrap: wrap;
+		align-items: center;
+	}
+	.danger-zone {
+		margin: 2rem 0 1rem;
+	}
+	.danger-zone summary {
+		cursor: pointer;
+		font-weight: 600;
+		color: #a32a14;
+		min-height: 44px;
+		display: flex;
+		align-items: center;
+	}
+	.danger-button {
+		background: #a32a14;
 	}
 </style>

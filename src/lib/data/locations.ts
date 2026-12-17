@@ -118,3 +118,15 @@ export async function moveLocation(locationId: string, zoneId: string, date: str
 	});
 	if (error) throw new Error(error.message);
 }
+
+// Supprime un emplacement. Refusé s'il a des plantations, même terminées :
+// elles font partie de l'historique (code 23503, voir deleteZone).
+export async function deleteLocation(id: string): Promise<void> {
+	const { error } = await supabase.from('locations').delete().eq('id', id);
+	if (error?.code === '23503') {
+		throw new Error(
+			"Cet emplacement a des plantations (même terminées) : supprime-les ou change-les d'emplacement d'abord."
+		);
+	}
+	if (error) throw new Error(error.message);
+}

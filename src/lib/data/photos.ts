@@ -27,3 +27,22 @@ export async function photoUrls(paths: string[]): Promise<Record<string, string>
 	}
 	return urls;
 }
+
+// Supprime des photos du stockage (après la suppression de leur entrée ou plantation).
+// Un échec n'empêche rien : au pire, un fichier orphelin reste dans le stockage.
+export async function removePhotos(paths: string[]): Promise<void> {
+	if (paths.length === 0) return;
+	await supabase.storage.from('photos').remove(paths);
+}
+
+// Les chemins des photos du journal de ces plantations
+export async function photoPathsOf(plantingIds: string[]): Promise<string[]> {
+	if (plantingIds.length === 0) return [];
+	const { data, error } = await supabase
+		.from('journal_entries')
+		.select('photo_path')
+		.in('planting_id', plantingIds)
+		.not('photo_path', 'is', null);
+	if (error) throw new Error(error.message);
+	return data.map((row) => row.photo_path as string);
+}

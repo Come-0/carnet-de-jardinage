@@ -56,3 +56,14 @@ export async function updateZone(id: string, name: string, exposure: Exposure | 
 	const { error } = await supabase.from('zones').update({ name, exposure }).eq('id', id);
 	if (error) throw new Error(error.message);
 }
+
+// Supprime une zone. Ses emplacements restent, sans zone.
+// Refusé si un pot y a été déplacé un jour (l'historique des déplacements la garde) :
+// le code 23503 signale qu'une autre table y fait encore référence.
+export async function deleteZone(id: string): Promise<void> {
+	const { error } = await supabase.from('zones').delete().eq('id', id);
+	if (error?.code === '23503') {
+		throw new Error("Cette zone figure dans l'historique des déplacements d'un pot : on la garde pour ne pas perdre cet historique.");
+	}
+	if (error) throw new Error(error.message);
+}

@@ -239,3 +239,31 @@ export function sortSpecies(list: Species[], by: SpeciesSort): Species[] {
 	}
 	return copy.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 }
+
+// --- Suppressions ---
+// Refusées si une plantation utilise la variété (code 23503) : l'historique d'abord.
+
+const PLANTED = 'Cette plante a des plantations : supprime-les d\'abord, ou change leur variété.';
+
+// Supprime une espèce et toutes ses variétés (et les graines de ces variétés)
+export async function deleteSpecies(id: string): Promise<void> {
+	const { error } = await supabase.from('species').delete().eq('id', id);
+	if (error?.code === '23503') throw new Error(PLANTED);
+	if (error) throw new Error(error.message);
+}
+
+// Supprime une variété (et ses graines). Si c'était la dernière de son espèce,
+// on remet une variété « Commune », pour que l'espèce reste plantable.
+export async function deleteVariety(variety: { id: string; species_id: string }): Promise<void> {
+	const { error } = await supabase.from('varieties').delete().eq('id', variety.id);
+	if (error?.code === '23503') throw new Error(PLANTED);
+	if (error) throw new Error(error.message);
+	// count: 'exact', head: true : la base renvoie seulement le nombre de lignes, sans les lignes
+	const { count } = await supabase
+		.from('varieties')
+		.select('id', { count: 'exact', head: true })
+		.eq('species_id', variety.species_id);
+	if (count === 0) {
+		await supabase.from('varieties').insert({ species_id: variety.species_id, name: 'Commune' });
+	}
+}

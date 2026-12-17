@@ -10,6 +10,7 @@
 		listMySpecies,
 		createSpecies,
 		updateSpecies,
+		deleteSpecies,
 		createVariety,
 		tagCounts,
 		tagSuggestions,
@@ -28,6 +29,7 @@
 	import { capitalizeFirst } from '#lib/format.ts';
 	import SpeciesForm from '#lib/components/SpeciesForm.svelte';
 	import VarietyForm from '#lib/components/VarietyForm.svelte';
+	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 
 	let speciesList = $state<Species[]>([]);
 	let message = $state('');
@@ -110,6 +112,18 @@
 		} catch (error) {
 			message = (error as Error).message;
 			throw error;
+		}
+	}
+
+	async function handleDeleteSpecies(species: Species) {
+		message = '';
+		try {
+			await deleteSpecies(species.id);
+			editingSpeciesId = null;
+			await load();
+			message = `${species.name} a été supprimée du catalogue.`;
+		} catch (error) {
+			message = (error as Error).message;
 		}
 	}
 
@@ -215,6 +229,13 @@
 				onsave={(fields) => handleUpdateSpecies(species.id, fields)}
 				oncancel={() => (editingSpeciesId = null)}
 			/>
+			<p class="delete-row">
+				<ConfirmButton
+					label="Supprimer l'espèce"
+					question="Supprimer l'espèce et ses variétés ?"
+					onconfirm={() => handleDeleteSpecies(species)}
+				/>
+			</p>
 		{:else}
 			<div class="species-title">
 				<h2>{species.name}</h2>
@@ -386,6 +407,9 @@
 		color: #a32a14;
 	}
 
+	.delete-row {
+		margin: 0.4rem 0 0.8rem;
+	}
 	.manage {
 		margin: 1.5rem 0;
 	}

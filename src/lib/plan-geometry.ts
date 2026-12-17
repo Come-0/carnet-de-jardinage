@@ -192,6 +192,30 @@ export function midpoints(points: Point[]): Point[] {
 	});
 }
 
+// Le point d'un segment [a, b] le plus proche de p (pour aimanter un sommet sur un bord).
+// t mesure où l'on est sur le segment : 0 en a, 1 en b ; on le garde entre les deux.
+export function closestOnSegment(a: Point, b: Point, p: Point): Point {
+	const dx = b.x - a.x;
+	const dy = b.y - a.y;
+	const lengthSquared = dx * dx + dy * dy;
+	if (lengthSquared === 0) return a;
+	const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared, 0, 1);
+	return { x: a.x + t * dx, y: a.y + t * dy };
+}
+
+// Les sommets d'une forme (rectangle : ses 4 coins ; cercle : aucun)
+export function cornersOf(shape: Shape): Point[] {
+	if (shape.type === 'polygon') return shape.points;
+	if (shape.type === 'circle') return [];
+	const { x, y, w, h } = shape;
+	return [
+		{ x, y },
+		{ x: x + w, y },
+		{ x: x + w, y: y + h },
+		{ x, y: y + h }
+	];
+}
+
 // Les côtés d'une ligne brisée : le milieu et la longueur de chacun.
 // closed = true : on ajoute le côté qui revient du dernier point au premier.
 export function sides(points: Point[], closed: boolean): { middle: Point; length: number }[] {

@@ -12,6 +12,7 @@
 		createSeed,
 		updateSeed,
 		setUsedUp,
+		deleteSeed,
 		isSowingTime,
 		sowingText,
 		sowMethodLabels,
@@ -22,6 +23,7 @@
 	} from '#lib/data/seeds.ts';
 	import { formatDate, today } from '#lib/format.ts';
 	import SeedForm from '#lib/components/SeedForm.svelte';
+	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 
 	let seeds = $state<Seed[]>([]);
 	let varieties = $state<Variety[]>([]);
@@ -74,6 +76,16 @@
 		try {
 			await setUsedUp(seed.id, !seed.used_up);
 			await load();
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	async function handleDelete(seed: Seed) {
+		try {
+			await deleteSeed(seed.id);
+			await load();
+			message = 'Graines supprimées.';
 		} catch (error) {
 			message = (error as Error).message;
 		}
@@ -152,6 +164,7 @@
 				{@render sowButtons(seed)}
 				<button type="button" class="secondary small" onclick={() => (editingId = seed.id)}>Modifier</button>
 				<button type="button" class="secondary small" onclick={() => toggleUsedUp(seed)}>Sachet épuisé</button>
+				<ConfirmButton question="Supprimer ces graines ?" onconfirm={() => handleDelete(seed)} />
 			</div>
 		{/if}
 	</section>
@@ -176,9 +189,12 @@
 			<section class="seed">
 				<h3>{seedLabel(seed)}</h3>
 				{@render seedDetails(seed)}
-				<button type="button" class="secondary small" onclick={() => toggleUsedUp(seed)}>
-					Remettre en stock
-				</button>
+				<span class="buttons">
+					<button type="button" class="secondary small" onclick={() => toggleUsedUp(seed)}>
+						Remettre en stock
+					</button>
+					<ConfirmButton question="Supprimer ces graines ?" onconfirm={() => handleDelete(seed)} />
+				</span>
 			</section>
 		{/each}
 	</details>

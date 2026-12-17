@@ -9,6 +9,7 @@
 	import {
 		getVariety,
 		updateVariety,
+		deleteVariety,
 		isDangerous,
 		sunNeedLabels,
 		toxicityLabels,
@@ -16,6 +17,8 @@
 		type VarietyFields
 	} from '#lib/data/catalog.ts';
 	import VarietyForm from '#lib/components/VarietyForm.svelte';
+	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
+	import { goto } from '$app/navigation';
 	import {
 		listVarietyPlantings,
 		statusLabels,
@@ -48,6 +51,17 @@
 		} catch (error) {
 			message = (error as Error).message;
 			throw error; // le formulaire garde ce qui a été tapé
+		}
+	}
+
+	async function handleDelete() {
+		if (!variety) return;
+		message = '';
+		try {
+			await deleteVariety(variety);
+			await goto(resolve('/catalogue'));
+		} catch (error) {
+			message = (error as Error).message;
 		}
 	}
 
@@ -119,6 +133,7 @@
 				</a>
 			{/if}
 			<button type="button" class="secondary small" onclick={() => (editing = true)}>Modifier</button>
+			<ConfirmButton question="Supprimer la variété ?" onconfirm={handleDelete} />
 		</div>
 	{/if}
 

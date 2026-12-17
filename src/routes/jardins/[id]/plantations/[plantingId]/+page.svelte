@@ -7,6 +7,7 @@
 		markAsPlanted,
 		saveReview,
 		updatePlantingConditions,
+		deletePlanting,
 		statusLabels,
 		originLabels,
 		type Planting,
@@ -23,11 +24,14 @@
 	import {
 		listJournal,
 		addJournalEntry,
+		deleteJournalEntry,
 		journalKindLabels,
 		type JournalEntry,
 		type JournalKind
 	} from '#lib/data/journal.ts';
-	import { listHarvests, addHarvest, totalsByUnit, type Harvest } from '#lib/data/harvests.ts';
+	import { listHarvests, addHarvest, deleteHarvest, totalsByUnit, type Harvest } from '#lib/data/harvests.ts';
+	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
+	import { goto } from '$app/navigation';
 	import { uploadPhoto, photoUrls } from '#lib/data/photos.ts';
 	import { compressImage } from '#lib/image.ts';
 	import { saveShape } from '#lib/data/plan.ts';
@@ -169,6 +173,36 @@
 			planting = await getPlanting(plantingId);
 			editingConditions = false;
 			message = 'Conditions modifiées.';
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	// --- Suppressions ---
+	async function handleDeleteEntry(entry: JournalEntry) {
+		try {
+			await deleteJournalEntry(entry);
+			await loadJournal();
+			message = 'Entrée supprimée.';
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	async function handleDeleteHarvest(harvest: Harvest) {
+		try {
+			await deleteHarvest(harvest.id);
+			harvests = await listHarvests(plantingId);
+			message = 'Récolte supprimée.';
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
+	async function handleDeletePlanting() {
+		try {
+			await deletePlanting(plantingId);
+			await goto(resolve('/jardins/[id]', { id: gardenId }));
 		} catch (error) {
 			message = (error as Error).message;
 		}
@@ -413,6 +447,7 @@
 				{#if harvest.quantity !== null}{formatNumber(harvest.quantity)} {harvest.unit ?? ''}{/if}
 				{#if harvest.quality} · qualité {harvest.quality}/5{/if}
 				{#if harvest.note} · {harvest.note}{/if}
+				<ConfirmButton question="Supprimer la récolte ?" onconfirm={() => handleDeleteHarvest(harvest)} />
 			</li>
 		{:else}
 			<li>Aucune récolte pour l'instant.</li>
@@ -489,6 +524,7 @@
 						<img class="journal-photo" src={urls[entry.photo_path]} alt="Photo du {formatDate(entry.entry_on)}" />
 					</a>
 				{/if}
+				<ConfirmButton question="Supprimer l'entrée ?" onconfirm={() => handleDeleteEntry(entry)} />
 			</li>
 		{:else}
 			<li>Le journal est vide.</li>
@@ -561,6 +597,15 @@
 			<button type="submit" disabled={reviewBusy}>Enregistrer le bilan</button>
 		</form>
 	{/if}
+
+	<!-- Supprimer la plantation : une erreur de saisie, un doublon… -->
+	<p class="delete-planting">
+		<ConfirmButton
+			label="Supprimer cette plantation"
+			question="Supprimer la plantation, son journal, ses récoltes et ses photos ?"
+			onconfirm={handleDeletePlanting}
+		/>
+	</p>
 {/if}
 
 {#if message}
@@ -578,5 +623,8 @@
 		color: var(--muted);
 		font-size: 0.9rem;
 		margin: 0;
+	}
+	.delete-planting {
+		margin: 2.5rem 0 1rem;
 	}
 </style>

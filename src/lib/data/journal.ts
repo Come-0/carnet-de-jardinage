@@ -1,5 +1,6 @@
 // Journal d'une plantation : ce qui se passe au fil de la saison.
 import { supabase } from './supabase';
+import { removePhotos } from './photos.ts';
 
 export type JournalKind =
 	| 'note'
@@ -56,4 +57,11 @@ export async function addJournalEntry(plantingId: string, fields: NewJournalEntr
 		.from('journal_entries')
 		.insert({ planting_id: plantingId, ...fields });
 	if (error) throw new Error(error.message);
+}
+
+// Supprime une entrée du journal, et sa photo s'il y en a une
+export async function deleteJournalEntry(entry: { id: string; photo_path: string | null }): Promise<void> {
+	const { error } = await supabase.from('journal_entries').delete().eq('id', entry.id);
+	if (error) throw new Error(error.message);
+	if (entry.photo_path) await removePhotos([entry.photo_path]);
 }
