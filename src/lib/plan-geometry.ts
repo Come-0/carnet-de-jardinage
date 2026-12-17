@@ -339,14 +339,15 @@ export function sketchyShape(shape: Shape): Shape {
 // autour du texte en restant dans la zone. Plus il y a d'air, plus le nom est
 // au cœur de la zone, donc sans ambiguïté sur la zone qu'il désigne.
 //
-// `inside` dit si un point est dans la région (la zone, ET dans le jardin, ET à l'écran).
+// `inside` dit si un point est dans la région (par exemple : dans la zone ET dans le jardin).
 // Renvoie les places possibles, la meilleure d'abord.
 export function labelSpots(
-	inside: (p: Point) => boolean,
+	inside: (x: number, y: number) => boolean, // deux nombres plutôt qu'un objet : plus rapide
 	area: RectShape,
 	w: number,
 	h: number,
-	steps = 12
+	steps = 12,
+	limit = 12 // combien de places renvoyer au plus (Infinity : toutes)
 ): { point: Point; room: number }[] {
 	// Le rectangle du texte agrandi de `pad` tout autour tient-il dans la région ?
 	const fits = (c: Point, pad: number) => {
@@ -354,7 +355,7 @@ export function labelSpots(
 		const halfH = h / 2 + pad;
 		for (const fx of [-1, -0.5, 0, 0.5, 1]) {
 			for (const fy of [-1, 0, 1]) {
-				if (!inside({ x: c.x + fx * halfW, y: c.y + fy * halfH })) return false;
+				if (!inside(c.x + fx * halfW, c.y + fy * halfH)) return false;
 			}
 		}
 		return true;
@@ -376,5 +377,40 @@ export function labelSpots(
 	}
 	// Le plus d'air d'abord ; à air égal, le plus près du milieu de la zone
 	spots.sort((a, b) => b.room - a.room || a.away - b.away);
-	return spots.slice(0, 12).map(({ point, room }) => ({ point, room }));
+	return spots.slice(0, limit).map(({ point, room }) => ({ point, room }));
+}
+
+// Une « carte » de la région, pour répondre très vite à « ce point est-il dedans ? ».
+// Tester un point dans un polygone demande de parcourir tous ses côtés ; labelSpots
+// pose des milliers de ces questions. On découpe donc une fois pour toutes le
+// rectangle `area` en n × n petites cases, et on note pour chacune si elle est
+// entièrement dedans (ses quatre coins le sont). Ensuite, une question ne coûte
+// plus qu'une lecture dans un tableau. Prudente : une case à cheval sur le bord
+// compte comme dehors.
+export function insideMap(inside: (p: Point) => boolean, area: RectShape, n = 48): (x: number, y: number) => boolean {
+	const cellW = area.w / n;
+	const cellH = area.h / n;
+	// Les coins des cases : (n + 1) × (n + 1) points, testés une seule fois chacun
+	const corner: boolean[] = [];
+	for (let j = 0; j <= n; j++) {
+		for (let i = 0; i <= n; i++) {
+			corner.push(inside({ x: area.x + i * cellW, y: area.y + j * cellH }));
+		}
+	}
+	// Uint8Array : un tableau de petits nombres (0 ou 1 ici), compact et rapide
+	const cells = new Uint8Array(n * n);
+	for (let j = 0; j < n; j++) {
+		for (let i = 0; i < n; i++) {
+			const k = j * (n + 1) + i; // le coin en haut à gauche de la case (i, j)
+			cells[j * n + i] = corner[k] && corner[k + 1] && corner[k + n + 1] && corner[k + n + 2] ? 1 : 0;
+		}
+	}
+	// La question prend deux nombres (x, y) plutôt qu'un objet { x, y } : elle est
+	// posée des milliers de fois, et créer autant d'objets ralentirait tout
+	return (x: number, y: number) => {
+		const i = Math.floor((x - area.x) / cellW);
+		const j = Math.floor((y - area.y) / cellH);
+		if (i < 0 || j < 0 || i >= n || j >= n) return false; // hors du rectangle
+		return cells[j * n + i] === 1;
+	};
 }

@@ -48,6 +48,7 @@
 		niceScale,
 		fitHand,
 		labelSpots,
+		insideMap,
 		HAND_CHAR_WIDTH,
 		SNAP,
 		type Shape,
@@ -401,9 +402,55 @@
 		editing || zoomFactor >= 2 ? 'full' : zoomFactor >= 1.2 ? 'species' : 'none'
 	);
 
+	// --- La mémoire des places de noms de zone ---
+	// Chercher les places (labelSpots) demande des milliers de petits calculs. Les
+	// refaire à chaque mouvement du doigt rendait le déplacement saccadé (250 ms par
+	// mouvement sur un téléphone lent, contre 35 ms sans). Or ces places ne dépendent
+	// que de la zone et de la taille du texte, pas de l'endroit qu'on regarde : on les
+	// calcule une fois et on les garde dans une Map (clé : zone + taille).
+	// La Map est remplacée par une neuve (donc vidée) quand les zones ou le contour
+	// changent : $derived.by la recrée dès que placedZones ou shownOutline bouge.
+	// (Une Map ordinaire, pas un $state : la remplir ne redessine rien.)
+	type Spot = { point: Point; room: number };
+	const spotMemory = $derived.by(() => {
+		void placedZones; // « void » : lire la valeur sans s'en servir, juste pour la dépendance
+		void shownOutline;
+		return {
+			spots: new Map<string, Spot[]>(), // zone + taille → ses places
+			maps: new Map<string, (x: number, y: number) => boolean>() // zone → sa carte (voir insideMap)
+		};
+	});
+	// Les places d'un nom de zone pour une taille de texte donnée (en mètres).
+	// Pendant un déplacement, la taille ne change pas : la mémoire sert à chaque image.
+	// Pendant un pincement, elle change à chaque image : on recherche, mais grâce à la
+	// carte de la zone, c'est rapide.
+	function zoneSpots(zone: PlanZone, size: number): Spot[] {
+		const key = `${zone.id}|${size.toFixed(4)}`;
+		let spots = spotMemory.spots.get(key);
+		if (!spots) {
+			// Un long pincement remplirait la mémoire de tailles passées : on la vide de temps en temps
+			if (spotMemory.spots.size > 200) spotMemory.spots.clear();
+			// La carte de la zone (dans la zone ET dans le jardin), faite une seule fois.
+			// Pendant un pincement, chaque nouvelle taille ne coûte plus que des lectures
+			// dans cette carte. L'écran, lui, est vérifié au moment de poser (inView).
+			let inside = spotMemory.maps.get(zone.id);
+			if (!inside) {
+				inside = insideMap((p) => contains(zone.shape!, p) && inGarden(p), bounds(zone.shape!));
+				spotMemory.maps.set(zone.id, inside);
+			}
+			const w = zone.name.length * size * HAND_CHAR_WIDTH;
+			spots = labelSpots(inside, bounds(zone.shape!), w, size, 12, Infinity);
+			spotMemory.spots.set(key, spots);
+		}
+		return spots;
+	}
+
 	const labels = $derived.by(() => {
 		const minSize = px(13); // en dessous, l'écriture manuscrite devient illisible
 		const candidates: Candidate[] = [];
+		// Visible en entier : rien ne dépasse du bord de l'écran
+		const inView = (b: Box) =>
+			b.x >= view.x && b.x + b.w <= view.x + view.w && b.y >= view.y && b.y + b.h <= view.y + view.h;
 
 		// --- Les bacs et pots : leur nom au-dessus, ou en dessous s'il n'y a pas la place
 		// (un bac collé au haut du jardin : au-dessus, le nom sortirait du plan)
@@ -486,18 +533,22 @@
 		for (const zone of placedZones) {
 			if (hidden({ kind: 'zones', id: zone.id })) continue;
 			const box = bounds(zone.shape!);
-			// La région où écrire : dans la zone, dans le jardin, et à l'écran
-			const inside = (p: Point) =>
-				p.x > view.x && p.x < view.x + view.w && p.y > view.y && p.y < view.y + view.h &&
-				contains(zone.shape!, p) && inGarden(p);
-			// Une taille confortable d'abord ; plus petite si la zone est étroite
+			// Une taille confortable d'abord ; plus petite si la zone est étroite.
+			// Les places hors de l'écran seront écartées au moment de poser (inView).
 			const biggest = fitHand(zone.name, box.w * 0.9, px(22));
 			const clear: Label[][] = [];
 			const crowded: Label[][] = [];
 			for (const size of [biggest, biggest * 0.8, biggest * 0.65]) {
-				if (size < minSize) break;
-				const w = zone.name.length * size * HAND_CHAR_WIDTH;
-				for (const spot of labelSpots(inside, box, w, size)) {
+				// Plus petit seulement s'il manque de bonnes places à la taille au-dessus
+				if (size < minSize || clear.length >= 3) break;
+				const spots = zoneSpots(zone, size);
+				// Assez de choix : 8 bonnes places et 3 de secours par taille. Les places
+				// sont rangées de la meilleure à la moins bonne : on s'arrête là, inutile
+				// de tester toutes les autres contre tous les obstacles à chaque image.
+				let clearHere = 0;
+				let crowdedHere = 0;
+				for (const spot of spots) {
+					if (clearHere >= 8) break;
 					const label: Label = {
 						key: `z-${zone.id}`,
 						x: spot.point.x,
@@ -507,10 +558,18 @@
 						anchor: 'middle',
 						cls: 'zone-label'
 					};
+					const labelBox = boxOf(label);
+					if (!inView(labelBox)) continue; // hors de l'écran : pas la peine
 					// Les places sans obstacle d'abord (avec un peu d'air autour : une
 					// demi-hauteur de lettre), les autres en dernier recours
-					const blocked = obstacles.some((o) => overlaps(boxOf(label), o, size * 0.5));
-					(blocked ? crowded : clear).push([label]);
+					const blocked = obstacles.some((o) => overlaps(labelBox, o, size * 0.5));
+					if (!blocked) {
+						clear.push([label]);
+						clearHere++;
+					} else if (crowdedHere < 3) {
+						crowded.push([label]);
+						crowdedHere++;
+					}
 				}
 			}
 			candidates.push({ priority: 0, area: 0, options: [...clear, ...crowded] });
@@ -530,9 +589,6 @@
 			const h = px(46);
 			placed.push({ x: right - w, y: bottom - h, w, h });
 		}
-		// Visible en entier : rien ne dépasse du bord de l'écran
-		const inView = (b: Box) =>
-			b.x >= view.x && b.x + b.w <= view.x + view.w && b.y >= view.y && b.y + b.h <= view.y + view.h;
 		const free = (b: Box) => !placed.some((o) => overlaps(b, o, gap));
 		const shown: Label[] = [];
 		for (const candidate of candidates) {
