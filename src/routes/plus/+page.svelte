@@ -88,7 +88,7 @@
 
 <h2>Plantes</h2>
 <ul class="rows">
-	{@render row(resolve('/catalogue'), 'book', 'Mon catalogue', 'espèces, variétés, usages')}
+	{@render row(resolve('/graines'), 'seed', 'Mes graines', 'stock, à semer ce mois-ci')}
 </ul>
 
 <h2>Mes jardins</h2>

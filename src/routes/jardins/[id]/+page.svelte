@@ -594,6 +594,7 @@
 				photos={plan.photos}
 				north={plan.north}
 				callouts
+				plantHref={(plantingId) => resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId })}
 			/>
 
 		<!-- La légende, repliée : les zones portent leur nom, les couleurs parlent d'elles-mêmes -->
@@ -608,7 +609,10 @@
 				<span class="swatch planned"></span> Prévue
 				<span class="toxic-mark">⚠</span> Toxique ou irritante
 			</p>
-			<p class="hint">Touche un bac pour voir les photos de ses plantes autour.</p>
+			<p class="hint">
+				Touche un bac ou une plante pour voir les photos ; touche le nom souligné sous une photo pour
+				ouvrir la fiche.
+			</p>
 		</details>
 		{#if !editing}
 			<!-- Dessiner le plan est rare : un bouton discret, sous le plan -->

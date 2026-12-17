@@ -46,8 +46,8 @@
 	>
 		<Icon name={menuOpen ? 'close' : 'plus'} size={28} />
 	</button>
-	<a href={resolve('/graines')} class:active={section === 'graines'} aria-current={section === 'graines' ? 'page' : undefined}>
-		<Icon name="seed" /> <span>Graines</span>
+	<a href={resolve('/catalogue')} class:active={section === 'catalogue'} aria-current={section === 'catalogue' ? 'page' : undefined}>
+		<Icon name="book" /> <span>Catalogue</span>
 	</a>
 	<a href={resolve('/plus')} class:active={section === 'plus'} aria-current={section === 'plus' ? 'page' : undefined}>
 		<Icon name="more" /> <span>Plus</span>

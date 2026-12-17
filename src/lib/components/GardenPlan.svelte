@@ -67,6 +67,7 @@
 	import { isDangerous } from '#lib/data/catalog.ts';
 	import { layoutCallouts, CARD_RATIO, type CalloutTarget } from '#lib/plan-callouts.ts';
 	import { untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { formatNumber } from '#lib/format.ts';
 
 	type Props = {
@@ -89,6 +90,11 @@
 		// Toucher un bac (ou une de ses plantes) zoome dessus et range les photos
 		// de ses plantes autour (seulement sur la page Jardin, pas dans les formulaires)
 		callouts?: boolean;
+		// L'adresse de la fiche d'une plante : si elle est donnée, le nom sous la
+		// photo d'une plante devient un lien (le toucher ouvre la fiche). Les noms
+		// écrits sur le plan, eux, restent de simples étiquettes : moins chargé,
+		// et pas de risque d'ouvrir une fiche en voulant toucher la plante.
+		plantHref?: (plantingId: string) => string;
 		onselect?: (item: PlanItem | null) => void; // une forme touchée (consultation)
 		ondraw?: (shape: Shape) => void; // une forme tracée, déplacée ou redimensionnée
 		onpoint?: (point: Point) => void; // un clic pendant le tracé d'un polygone
@@ -111,6 +117,7 @@
 		photos = {},
 		north = null,
 		callouts = false,
+		plantHref,
 		onselect,
 		ondraw,
 		onpoint,
@@ -289,9 +296,28 @@
 		return plantings.some((p) => p.location_id === location.id) ? location : null;
 	});
 
+	// Une plante de pleine terre touchée (avec une place précise) : sa carte à elle seule
+	const calloutGround = $derived.by((): PlanPlanting | null => {
+		if (!callouts || editing || selected?.kind !== 'plantings' || calloutLocation) return null;
+		const planting = plantings.find((p) => p.id === selected.id);
+		const location = locations.find((l) => l.id === planting?.location_id);
+		return planting?.shape && location?.covers_garden ? planting : null;
+	});
+
 	// Les cartes : une par plante du bac (8 au plus), pointant vers son milieu ;
 	// une plante sans forme propre occupe tout le bac : elle pointe vers le milieu du bac
 	const calloutData = $derived.by(() => {
+		if (calloutGround) {
+			// Une plante de pleine terre : on raisonne sur un carré d'au moins 1,2 m
+			// autour d'elle, pour que la carte ait une taille lisible
+			const shape = toAbsolute(calloutGround.shape!, GARDEN_ORIGIN);
+			const middle = center(shape);
+			const box = bounds(shape);
+			const side = Math.max(1.2, box.w, box.h);
+			return layoutCallouts({ x: middle.x - side / 2, y: middle.y - side / 2, w: side, h: side }, [
+				{ id: calloutGround.id, label: calloutGround.label, target: middle, photo: photos[calloutGround.id] }
+			]);
+		}
 		if (!calloutLocation?.shape) return null;
 		const bac = calloutLocation.shape;
 		const targets: CalloutTarget[] = plantings
@@ -309,7 +335,7 @@
 	// Quand un nouveau bac est légendé, la vue se cadre sur lui et ses cartes.
 	// calloutKey ne change que si l'on passe à un AUTRE bac : toucher une autre
 	// plante du même bac ne recadre pas. untrack : lire sans créer de dépendance.
-	const calloutKey = $derived(calloutLocation?.id ?? null);
+	const calloutKey = $derived(calloutLocation?.id ?? (calloutGround ? `plante-${calloutGround.id}` : null));
 	$effect(() => {
 		if (!calloutKey) return;
 		untrack(() => {
@@ -330,15 +356,16 @@
 		y: number; // la ligne de base du texte
 		size: number;
 		text: string;
-		anchor: 'start' | 'middle'; // x = début du texte, ou son milieu
+		anchor: 'start' | 'middle' | 'end'; // x = début du texte, son milieu, ou sa fin
 		cls: string;
+		href?: string; // le nom d'une plante : l'adresse de sa fiche
 	};
 	type Candidate = { priority: number; area: number; parts: Label[] };
 
 	// Le rectangle occupé par un texte, en mètres
 	function boxOf(label: Label) {
 		const w = label.text.length * label.size * HAND_CHAR_WIDTH;
-		const x = label.anchor === 'middle' ? label.x - w / 2 : label.x;
+		const x = label.anchor === 'middle' ? label.x - w / 2 : label.anchor === 'end' ? label.x - w : label.x;
 		return { x, y: label.y - label.size * 0.8, w, h: label.size };
 	}
 
@@ -370,16 +397,32 @@
 		}
 		for (const drawing of plantingDrawings) {
 			if (hidden(drawing.item) || hidden({ kind: 'locations', id: drawing.locationId })) continue;
-			if (drawing.locationId === calloutLocation?.id) continue; // les cartes donnent déjà les noms
+			// Les cartes donnent déjà les noms
+			if (drawing.locationId === calloutLocation?.id || drawing.ids.includes(calloutGround?.id ?? '')) continue;
 			const box = bounds(drawing.shape);
 			const isSelected = selected?.kind === 'plantings' && drawing.ids.includes(selected.id);
 			const priority = isSelected ? 1 : drawing.status === 'active' ? 3 : 4;
 			if (drawing.shape.type === 'circle' && drawing.ids.length === 1 && drawing.shape.r < px(30)) {
-				// Un petit rond (un pied) : son nom à côté, pas dedans
+				// Un petit rond (un pied) : son nom à côté, pas dedans. À droite du point
+				// d'habitude ; à gauche s'il dépasserait du bord droit de l'écran
+				const size = px(16);
+				const width = drawing.labels[0].length * size * HAND_CHAR_WIDTH;
+				const right = drawing.shape.x + drawing.shape.r + px(4);
+				const flip = right + width > view.x + view.w;
 				candidates.push({
 					priority,
 					area: box.w * box.h,
-					parts: [{ key: `p-${drawing.key}`, x: drawing.shape.x + drawing.shape.r + px(4), y: drawing.shape.y + px(5), size: px(16), text: drawing.labels[0], anchor: 'start', cls: 'planting-label' }]
+					parts: [
+						{
+							key: `p-${drawing.key}`,
+							x: flip ? drawing.shape.x - drawing.shape.r - px(4) : right,
+							y: drawing.shape.y + px(5),
+							size,
+							text: drawing.labels[0],
+							anchor: flip ? 'end' : 'start',
+							cls: 'planting-label'
+						}
+					]
 				});
 			} else {
 				// Dans la forme : une ligne par plante, assez petit pour tenir en largeur et en hauteur
@@ -439,7 +482,7 @@
 
 	// La flèche du nord : où placer le « N », au bout de l'aiguille (en pixels)
 	const northLetter = $derived(
-		north === null ? null : { x: 22 + 26 * Math.sin((north * Math.PI) / 180), y: 22 - 26 * Math.cos((north * Math.PI) / 180) }
+		north === null ? null : { x: 22 + 17 * Math.sin((north * Math.PI) / 180), y: 22 - 17 * Math.cos((north * Math.PI) / 180) }
 	);
 
 	// La forme actuelle de l'élément choisi, en position absolue (ou null)
@@ -803,6 +846,12 @@
 	// remonte depuis l'élément touché jusqu'au premier qui a ces attributs.
 	// Toucher le fond désélectionne.
 	function handleTap(target: EventTarget | null) {
+		// Le nom d'une plante (data-href) : on ouvre directement sa fiche
+		const link = (target as Element | null)?.closest('[data-href]');
+		if (link) {
+			goto(link.getAttribute('data-href')!);
+			return;
+		}
 		const element = (target as Element | null)?.closest('[data-id]');
 		if (!element) return onselect?.(null);
 		const kind = element.getAttribute('data-kind') as PlanItem['kind'];
@@ -911,6 +960,19 @@
 		<button type="button" class="secondary" onclick={() => zoomButton(1 / 1.5)} aria-label="Dézoomer">−</button>
 		<button type="button" class="secondary" onclick={() => zoomButton(1.5)} aria-label="Zoomer">+</button>
 		<button type="button" class="secondary" onclick={() => (view = fullView)} disabled={!zoomed}>Tout voir</button>
+		<!-- La flèche du nord, à droite des boutons : hors du dessin, elle ne cache rien -->
+		{#if north !== null && northLetter}
+			<div class="north" role="img" aria-label="Le nord">
+				<!-- L'aiguille tourne de `north` degrés autour du centre (12, 12) -->
+				<svg viewBox="0 0 24 24" width="26" height="26" class="needle-box">
+					<g transform="rotate({north} 12 12)">
+						<path d="M12 3 L15.5 13 L12 11 L8.5 13 Z" class="needle" />
+						<path d="M12 21 L15.5 13 L12 11 L8.5 13 Z" class="needle-tail" />
+					</g>
+				</svg>
+				<span class="north-letter" style="left: {northLetter.x}px; top: {northLetter.y}px">N</span>
+			</div>
+		{/if}
 		{#if editing}
 			<!-- En édition, choisir entre dessiner (ou planter) et déplacer la vue -->
 			<button type="button" class="secondary mode" class:on={navigating} aria-pressed={navigating} onclick={() => (navigating = !navigating)}>
@@ -1096,7 +1158,9 @@
 					font-size={label.size}
 					stroke-width={px(3)}
 					text-anchor={label.anchor}
-					class={label.cls}>{label.text}</text
+					data-href={label.href}
+					class={label.cls}
+					class:link={label.href}>{label.text}</text
 				>
 			{/each}
 
@@ -1146,7 +1210,9 @@
 							x={card.x + card.size / 2}
 							y={card.y + card.size + card.size * (CARD_RATIO - 1) * 0.62}
 							font-size={fitHand(card.label, card.size * 0.92, card.size * 0.17)}
-							class="card-label">{card.label}</text
+							data-href={plantHref?.(card.id)}
+							class="card-label"
+							class:link={plantHref}>{card.label}</text
 						>
 					</g>
 				{/each}
@@ -1208,18 +1274,7 @@
 			<span class="scale-bar" style="width: {scaleBar.px}px"></span>
 			<span class="scale-text">{scaleBar.text}</span>
 		</div>
-		{#if north !== null && northLetter}
-			<div class="north" aria-hidden="true">
-				<!-- L'aiguille tourne de `north` degrés autour du centre (12, 12) -->
-				<svg viewBox="0 0 24 24" width="44" height="44">
-					<g transform="rotate({north} 12 12)">
-						<path d="M12 3 L15.5 13 L12 11 L8.5 13 Z" class="needle" />
-						<path d="M12 21 L15.5 13 L12 11 L8.5 13 Z" class="needle-tail" />
-					</g>
-				</svg>
-				<span class="north-letter" style="left: {northLetter.x}px; top: {northLetter.y}px">N</span>
-			</div>
-		{/if}
+
 	</div>
 </div>
 
@@ -1423,6 +1478,13 @@
 	.thumb {
 		pointer-events: none; /* un toucher sur la photo atteint la plantation dessous */
 	}
+	/* Le nom d'une plante, lien vers sa fiche : souligné, et sensible au toucher
+	   (le liseré autour des lettres agrandit un peu la zone à toucher) */
+	.link {
+		pointer-events: auto;
+		cursor: pointer;
+		text-decoration: underline;
+	}
 	.toxic {
 		text-anchor: middle;
 		fill: var(--danger);
@@ -1499,12 +1561,18 @@
 		color: #4a3826;
 	}
 	.north {
-		position: absolute;
-		top: 14px;
-		right: 14px;
+		position: relative; /* le « N » se place par rapport à elle */
+		order: 10; /* tout à droite de la barre des boutons */
+		margin-left: auto;
 		width: 44px;
 		height: 44px;
-		pointer-events: none;
+		flex-shrink: 0;
+	}
+	/* L'aiguille au centre de la case de 44 px, le « N » autour, au bout de l'aiguille */
+	.needle-box {
+		position: absolute;
+		left: 9px;
+		top: 9px;
 	}
 	.needle {
 		fill: #4a3826;
