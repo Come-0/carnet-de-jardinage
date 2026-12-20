@@ -12,6 +12,7 @@
 	import { weatherAlerts, type DayForecast, type PlantAlert } from '#lib/weather-alerts.ts';
 	import { today } from '#lib/format.ts';
 	import Icon from './Icon.svelte';
+	import ProtectForm from './ProtectForm.svelte';
 
 	let { gardenId }: { gardenId: string } = $props();
 
@@ -21,6 +22,8 @@
 	let heat = $state<PlantAlert[]>([]);
 	let missingTown = $state(false);
 	let unknownTown = $state(''); // la commune indiquée, introuvable
+	let protectedAtRisk = $state<string[]>([]); // protégées du froid, qui auraient eu une alerte
+	let protecting = $state(''); // la plante dont le formulaire « Protégée » est ouvert
 
 	async function load(id: string) {
 		const position = await gardenPosition(id);
@@ -29,9 +32,13 @@
 			return;
 		}
 		town = position.town;
-		const [week, plants] = await Promise.all([forecast(position.latitude, position.longitude), plantLimits(id)]);
+		const [week, plants] = await Promise.all([forecast(position.latitude, position.longitude), plantLimits(id, today())]);
 		days = week;
 		({ cold, heat } = weatherAlerts(week, plants));
+		// Les plantes protégées qui auraient eu froid : on le rappelle discrètement
+		protectedAtRisk = [
+			...new Set(plants.filter((p) => p.coldProtected && p.min !== null && week.some((d) => d.min < p.min!)).map((p) => p.name))
+		];
 	}
 
 	$effect(() => {
@@ -81,11 +88,28 @@
 {#if cold.length > 0 || heat.length > 0}
 	<section class="alert" aria-label="Alerte météo">
 		{#if cold.length > 0}
-			<p>
-				<strong>Froid :</strong>
-				{#each cold as alert, i (alert.name)}{i > 0 ? ' ; ' : ''}{alert.name}
-					{dayName(alert.day)} ({deg(alert.temp)}, supporte {deg(alert.limit)}){/each}.
-			</p>
+			<p><strong>Froid :</strong></p>
+			<ul class="cold">
+				{#each cold as alert (alert.name)}
+					<li>
+						<span>{alert.name} {dayName(alert.day)} ({deg(alert.temp)}, supporte {deg(alert.limit)})</span>
+						{#if alert.plants.length > 0 && protecting !== alert.name}
+							<!-- Déjà protégée ? Un toucher, et l'alerte s'arrête pour elle -->
+							<button type="button" class="secondary small" onclick={() => (protecting = alert.name)}>Protégée</button>
+						{/if}
+					</li>
+					{#if protecting === alert.name}
+						<ProtectForm
+							plants={alert.plants}
+							oncancel={() => (protecting = '')}
+							onsaved={() => {
+								protecting = '';
+								load(gardenId).catch(() => {});
+							}}
+						/>
+					{/if}
+				{/each}
+			</ul>
 		{/if}
 		{#if heat.length > 0}
 			<p>
@@ -94,9 +118,15 @@
 					{dayName(alert.day)} ({deg(alert.temp)}, supporte {deg(alert.limit)}){/each}.
 			</p>
 		{/if}
+		{#if protectedAtRisk.length > 0}
+			<p class="muted-note">Protégées, plus signalées : {protectedAtRisk.join(', ')}.</p>
+		{/if}
 		{#if todayForecast}{@render week()}{/if}
 	</section>
 {:else if todayForecast}
+	{#if protectedAtRisk.length > 0}
+		<p class="hint">Gel prévu, mais protégées : {protectedAtRisk.join(', ')}.</p>
+	{/if}
 	{@render week()}
 {:else if unknownTown}
 	<p class="hint">
@@ -121,6 +151,22 @@
 	}
 	.alert p {
 		margin: 0.2rem 0;
+	}
+	.cold {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.cold li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		padding: 0.2rem 0;
+	}
+	.muted-note {
+		font-size: 0.9em;
+		opacity: 0.85;
 	}
 	.week {
 		margin: 0 0 0.6rem;

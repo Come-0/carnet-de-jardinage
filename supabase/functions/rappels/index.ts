@@ -153,7 +153,7 @@ export function nextDue(task: Task): string | null {
 }
 
 type Day = { day: string; min: number; max: number };
-type Plant = { name: string; min: number | null; max: number | null };
+type Plant = { name: string; min: number | null; max: number | null; coldProtected?: boolean };
 type Alert = { name: string; day: string; temp: number };
 
 export function weatherAlerts(days: Day[], plants: Plant[]): { cold: Alert[]; heat: Alert[] } {
@@ -163,7 +163,8 @@ export function weatherAlerts(days: Day[], plants: Plant[]): { cold: Alert[]; he
 	for (const plant of plants) {
 		if (seen.has(plant.name)) continue;
 		seen.add(plant.name);
-		const c = plant.min === null ? undefined : days.find((d) => d.min < plant.min!);
+		// Protégée du froid (voile, rentrée à l'abri…) : pas d'alerte de gel
+		const c = plant.min === null || plant.coldProtected ? undefined : days.find((d) => d.min < plant.min!);
 		if (c) cold.push({ name: plant.name, day: c.day, temp: c.min });
 		const h = plant.max === null ? undefined : days.find((d) => d.max > plant.max!);
 		if (h) heat.push({ name: plant.name, day: h.day, temp: h.max });
@@ -194,9 +195,11 @@ export function gardenSummary(
 	tasks: Task[],
 	names: Record<string, string>,
 	alerts: { cold: Alert[]; heat: Alert[] },
-	today: string
+	today: string,
+	toPlant: string[] = [] // les plantations prévues pour aujourd'hui (ou avant)
 ): string | null {
 	const lines: string[] = [];
+	if (toPlant.length > 0) lines.push('À planter : ' + toPlant.join(', '));
 	const due = tasks.filter((t) => {
 		const next = nextDue(t);
 		return next !== null && next <= today;
@@ -252,7 +255,7 @@ async function messageFor(userId: string, today: string): Promise<{ body: string
 	);
 	const tasks: Task[] = await db(`tasks?select=*&garden_id=${inList(ids)}`);
 	const plantings = await db(
-		`plantings?select=id,garden_id,status,variety:varieties(name,min_temp_c,max_temp_c,species:species(name))&garden_id=${inList(ids)}&status=in.(planned,active)`
+		`plantings?select=id,garden_id,status,planted_on,protected_until,location:locations(name),variety:varieties(name,min_temp_c,max_temp_c,species:species(name))&garden_id=${inList(ids)}&status=in.(planned,active)`
 	);
 	// deno-lint-ignore no-explicit-any
 	const nameOf = (p: any) => (p.variety.name === 'Commune' ? p.variety.species.name : `${p.variety.species.name} ${p.variety.name}`);
@@ -271,7 +274,8 @@ async function messageFor(userId: string, today: string): Promise<{ body: string
 				.map((p: any) => ({
 					name: nameOf(p),
 					min: p.variety.min_temp_c === null ? null : Number(p.variety.min_temp_c),
-					max: p.variety.max_temp_c === null ? null : Number(p.variety.max_temp_c)
+					max: p.variety.max_temp_c === null ? null : Number(p.variety.max_temp_c),
+					coldProtected: !!p.protected_until && p.protected_until >= today
 				}));
 			if (plants.some((p) => p.min !== null || p.max !== null)) {
 				try {
@@ -281,7 +285,13 @@ async function messageFor(userId: string, today: string): Promise<{ body: string
 				}
 			}
 		}
-		const summary = gardenSummary(tasks.filter((t) => t.garden_id === garden.id), names, alerts, today);
+		// Les plantations prévues pour aujourd'hui, ou dont la date est passée
+		const toPlant = plantings
+			// deno-lint-ignore no-explicit-any
+			.filter((p: any) => p.garden_id === garden.id && p.status === 'planned' && p.planted_on <= today)
+			// deno-lint-ignore no-explicit-any
+			.map((p: any) => (p.location?.name ? `${nameOf(p)} (${p.location.name})` : nameOf(p)));
+		const summary = gardenSummary(tasks.filter((t) => t.garden_id === garden.id), names, alerts, today, toPlant);
 		if (!summary) continue;
 		if (!firstGarden) firstGarden = garden.id;
 		parts.push(gardens.length > 1 ? `${garden.name}\n${summary}` : summary);

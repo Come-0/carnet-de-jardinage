@@ -79,18 +79,23 @@ export async function forecast(latitude: number, longitude: number): Promise<Day
 	return days;
 }
 
-// Les plantes en place dans le jardin, avec les températures que supporte leur variété
-export async function plantLimits(gardenId: string): Promise<PlantLimits[]> {
+// Les plantes en place dans le jardin, avec les températures que supporte leur
+// variété, et leur protection contre le froid (voir protection.ts)
+export async function plantLimits(gardenId: string, today: string): Promise<PlantLimits[]> {
 	const { data, error } = await supabase
 		.from('plantings')
-		.select('variety:varieties(name, min_temp_c, max_temp_c, species:species(name))')
+		.select('id, protected_until, location:locations(name), variety:varieties(name, min_temp_c, max_temp_c, species:species(name))')
 		.eq('garden_id', gardenId)
 		.eq('status', 'active');
 	if (error) throw new Error(error.message);
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	return data.map((row: any) => ({
+		id: row.id,
+		place: row.location?.name ?? '',
 		name: row.variety.name === 'Commune' ? row.variety.species.name : `${row.variety.species.name} ${row.variety.name}`,
 		min: row.variety.min_temp_c === null ? null : Number(row.variety.min_temp_c),
-		max: row.variety.max_temp_c === null ? null : Number(row.variety.max_temp_c)
+		max: row.variety.max_temp_c === null ? null : Number(row.variety.max_temp_c),
+		// Les dates 'AAAA-MM-JJ' se comparent comme du texte
+		coldProtected: !!row.protected_until && row.protected_until >= today
 	}));
 }

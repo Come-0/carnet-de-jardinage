@@ -14,6 +14,8 @@
 	import { goto, beforeNavigate } from '$app/navigation';
 	import { takePendingPhoto } from '#lib/pending-photo.ts';
 	import { listTasks, nextDue, repeatText, whenText, type Task } from '#lib/data/tasks.ts';
+	import { getProtection, unprotect, type Protection } from '#lib/data/protection.ts';
+	import ProtectForm from '#lib/components/ProtectForm.svelte';
 	import type { PageProps } from './$types';
 	import {
 		getPlanting,
@@ -80,6 +82,22 @@
 	);
 
 	let plantTasks = $state<Task[]>([]);
+	// La protection contre le froid (voile, rentrée à l'abri…) : null si inconnue
+	let protection = $state<Protection | null>(null);
+	let protectOpen = $state(false);
+	const isProtected = $derived(!!protection?.protected_until && protection.protected_until >= today());
+	async function loadProtection() {
+		protection = await getProtection(plantingId);
+	}
+	async function removeProtection() {
+		try {
+			await unprotect(plantingId, today());
+			await Promise.all([loadProtection(), loadJournal()]);
+			message = 'Protection retirée : les alertes de gel reprennent pour cette plante.';
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
 
 	// --- Le formulaire ouvert sous les trois gros boutons (un seul à la fois) ---
 	type QuickForm = 'noter' | 'photo' | 'recolte';
@@ -228,6 +246,7 @@
 			plantTasks = (await listTasks(planting.garden_id).catch(() => [])).filter(
 				(task) => task.planting_id === plantingId
 			);
+			await loadProtection();
 		} catch (error) {
 			message = (error as Error).message;
 		}
@@ -649,6 +668,29 @@
 			</ul>
 		{/if}
 		<a href={resolve('/jardins/[id]/taches', { id: gardenId }) + `?plantation=${plantingId}`}>+ Ajouter une tâche</a>
+
+		<!-- Protégée du froid : plus d'alerte de gel pour elle jusqu'à la date indiquée -->
+		{#if protection && planting.status === 'active'}
+			{#if isProtected}
+				<p class="protected">
+					Protégée du froid : <strong>{protection.protection?.toLowerCase()}</strong>, jusqu'au
+					{formatDate(protection.protected_until!)}. Pas d'alerte de gel d'ici là.
+					<button type="button" class="link-like" onclick={removeProtection}>Retirer la protection</button>
+				</p>
+			{:else if protectOpen}
+				<ProtectForm
+					plants={[{ id: plantingId, place: planting.location_name }]}
+					oncancel={() => (protectOpen = false)}
+					onsaved={async () => {
+						protectOpen = false;
+						await Promise.all([loadProtection(), loadJournal()]);
+						message = "Protection notée : plus d'alerte de gel pour cette plante d'ici là.";
+					}}
+				/>
+			{:else}
+				<button type="button" class="link-like" onclick={() => (protectOpen = true)}>Protéger du froid…</button>
+			{/if}
+		{/if}
 	</section>
 
 	<!-- Repliés : ce qu'on consulte ou corrige rarement -->
@@ -811,6 +853,22 @@
 {/if}
 
 <style>
+	.protected {
+		margin: 0.4rem 0;
+		padding: 0.4rem 0.7rem;
+		background: var(--note-bg);
+		border-radius: var(--radius);
+	}
+	/* Un bouton qui a l'air d'un lien */
+	.link-like {
+		min-height: 44px;
+		padding: 0.4rem 0;
+		color: var(--accent);
+		font-weight: 600;
+		text-decoration: underline;
+		background: none;
+		border: none;
+	}
 	.plant-tasks ul {
 		margin: 0 0 0.3rem;
 		padding-left: 1.1rem;

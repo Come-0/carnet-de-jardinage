@@ -1,7 +1,8 @@
 <!--
-	Le calendrier du jardin : ce qu'il y a à faire, et quand, sur les 8 semaines
-	à venir. Les tâches répétées y apparaissent à chacune de leurs dates (en
-	supposant qu'elles sont faites le jour prévu), avec les plantations prévues.
+	Le calendrier du jardin : ce qu'il y a à faire, et quand. Les tâches répétées
+	y apparaissent à chacune de leurs dates sur les 8 semaines à venir (en
+	supposant qu'elles sont faites le jour prévu) ; les plantations prévues, elles,
+	y sont toutes, même dans plusieurs mois.
 	En haut, ce qui est en retard ou pour aujourd'hui, avec « Fait ».
 -->
 <script lang="ts">
@@ -39,7 +40,8 @@
 			for (const day of occurrences(task, until)) entries.push({ kind: 'task', day, task });
 		}
 		for (const planting of plantings) {
-			if (planting.status === 'planned' && planting.planted_on <= until) {
+			// Toutes les plantations prévues, quelle que soit leur date (au printemps…)
+			if (planting.status === 'planned') {
 				entries.push({ kind: 'planting', day: planting.planted_on, planting });
 			}
 		}
@@ -130,8 +132,8 @@
 	</section>
 {:else}
 	<p class="hint">
-		Rien de prévu pour les {WEEKS} prochaines semaines. Planifie une tâche (engrais, arrosage,
-		traitement…) : elle apparaîtra ici à chacune de ses dates.
+		Rien de prévu pour l'instant. Planifie une tâche (engrais, arrosage, traitement…) ou une
+		plantation : elle apparaîtra ici à sa date.
 	</p>
 {/each}
 
