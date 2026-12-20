@@ -30,6 +30,7 @@
 		garden: '<path d="M3 21h18"/><path d="M6 21v-6M10 21v-9M14 21v-6M18 21v-9"/><path d="M10 12c0-2 1.2-3.5 3.5-3.5"/>',
 		chevron: '<path d="M9 6l6 6-6 6"/>',
 		back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+		calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
 		bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
 		thermometer: '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/><path d="M12 9v8"/>'
 	};

@@ -421,6 +421,22 @@ button.secondary {
 	border: 1px solid var(--accent);
 }
 
+/* Un lien qui a l'air d'un bouton secondaire (il mène à une autre page) */
+a.secondary-link {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.35rem;
+	min-height: 44px;
+	padding: 0.7rem 1rem;
+	font-weight: 600;
+	color: var(--accent);
+	background: var(--card);
+	border: 1px solid var(--accent);
+	border-radius: var(--radius);
+	text-decoration: none;
+}
+
 /* Un bouton de suppression : contour rouge, ou rouge plein pour confirmer */
 button.danger-outline {
 	color: var(--danger);

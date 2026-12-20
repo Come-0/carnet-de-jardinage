@@ -11,6 +11,15 @@
 	import { signOut } from '#lib/data/auth.ts';
 	import { exportAllData, downloadJson, exportWithPhotos, downloadBytes } from '#lib/data/export.ts';
 	import { install, askInstall } from '#lib/install.svelte.ts';
+	import {
+		pushState,
+		subscribe,
+		unsubscribe,
+		savedHour,
+		changeHour,
+		sendTest,
+		type PushState
+	} from '#lib/data/notifications.ts';
 	import { today } from '#lib/format.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import NewGardenForm from '#lib/components/NewGardenForm.svelte';
@@ -27,6 +36,30 @@
 
 	let creating = $state(false); // le formulaire « nouveau jardin » est-il ouvert ?
 	let message = $state('');
+
+	// --- Rappels (notifications) sur ce téléphone ---
+	let push = $state<PushState | null>(null); // null : pas encore vérifié
+	let pushHour = $state(10);
+	let pushBusy = $state(false);
+	async function refreshPush() {
+		push = await pushState();
+		if (push === 'on') pushHour = await savedHour();
+	}
+	refreshPush().catch(() => (push = 'unsupported'));
+	// Un petit enrobage : occupé pendant l'action, message en cas de réussite ou d'erreur
+	async function pushAction(action: () => Promise<void>, done: string) {
+		pushBusy = true;
+		message = '';
+		try {
+			await action();
+			message = done;
+			await refreshPush();
+		} catch (error) {
+			message = (error as Error).message;
+		} finally {
+			pushBusy = false;
+		}
+	}
 
 	// Sauvegarde complète : données + photos dans un zip
 	let zipProgress = $state(''); // « Photos : 12 / 40 » pendant le téléchargement
@@ -141,6 +174,54 @@
 	</button>
 {/if}
 
+<h2>Rappels</h2>
+<p>
+	Une notification le matin, les jours où il y a quelque chose : les tâches du jour, et les plantes
+	qui risquent d'avoir trop froid ou trop chaud.
+</p>
+{#if push === 'unsupported'}
+	<p class="hint">Ce navigateur ne sait pas recevoir de notifications. Sur iPhone, installe d'abord l'appli sur l'écran d'accueil.</p>
+{:else if push === 'not-configured'}
+	<p class="hint">Les notifications ne sont pas encore réglées pour l'appli (clé PUBLIC_VAPID_KEY).</p>
+{:else if push === 'denied'}
+	<p class="hint">
+		Les notifications sont bloquées pour ce site. Pour les autoriser : touche le cadenas à côté de
+		l'adresse, puis « Notifications » → Autoriser.
+	</p>
+{:else if push === 'off'}
+	<div class="push-row">
+		<label>
+			Vers
+			<select bind:value={pushHour}>
+				{#each Array.from({ length: 16 }, (_, i) => i + 6) as h (h)}
+					<option value={h}>{h} h</option>
+				{/each}
+			</select>
+		</label>
+		<button type="button" class="add-button" disabled={pushBusy} onclick={() => pushAction(() => subscribe(pushHour), 'Rappels activés sur ce téléphone.')}>
+			<Icon name="bell" size={18} /> Recevoir les rappels
+		</button>
+	</div>
+{:else if push === 'on'}
+	<p><strong>Activés sur ce téléphone.</strong></p>
+	<div class="push-row">
+		<label>
+			Vers
+			<select bind:value={pushHour} onchange={() => pushAction(() => changeHour(pushHour), `Rappel déplacé à ${pushHour} h.`)}>
+				{#each Array.from({ length: 16 }, (_, i) => i + 6) as h (h)}
+					<option value={h}>{h} h</option>
+				{/each}
+			</select>
+		</label>
+		<button type="button" class="secondary" disabled={pushBusy} onclick={() => pushAction(sendTest, 'Essai envoyé : la notification arrive dans quelques secondes.')}>
+			Essayer
+		</button>
+		<button type="button" class="secondary" disabled={pushBusy} onclick={() => pushAction(unsubscribe, 'Rappels désactivés sur ce téléphone.')}>
+			Désactiver
+		</button>
+	</div>
+{/if}
+
 <h2>Installer l'appli</h2>
 {#if install.installed}
 	<p>L'appli est installée sur cet appareil.</p>
@@ -204,6 +285,15 @@
 {/if}
 
 <style>
+	.push-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 0.6rem;
+	}
+	.hint {
+		color: var(--muted);
+	}
 	.install-steps {
 		padding-left: 1.2rem;
 	}

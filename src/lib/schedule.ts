@@ -59,3 +59,20 @@ export function whenText(next: string, day: string): string {
 	if (gap < 0) return `en retard de ${-gap} jour${gap < -1 ? 's' : ''}`;
 	return `dans ${gap} jours`;
 }
+
+// Les prochaines dates d'une tâche, de sa prochaine fois jusqu'à `until` (inclus),
+// en supposant qu'elle sera faite à chaque fois le jour prévu. Pour le calendrier.
+// Une tâche en retard apparaît une fois, à sa date passée (on ne l'empile pas).
+export function occurrences(task: Schedule, until: string, max = 60): string[] {
+	const first = nextDue(task);
+	if (!first) return [];
+	const dates: string[] = [];
+	let day = first;
+	while (day <= until && dates.length < max) {
+		if (task.ends_on && day > task.ends_on) break;
+		dates.push(day);
+		if (!task.every_days) break;
+		day = addDays(day, task.every_days);
+	}
+	return dates;
+}

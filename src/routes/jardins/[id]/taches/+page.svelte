@@ -60,7 +60,8 @@
 
 	// --- Le formulaire « nouvelle tâche » ---
 	const askedPlanting = page.url.searchParams.get('plantation');
-	let formOpen = $state(!!askedPlanting);
+	// Le formulaire s'ouvre d'office depuis une fiche (?plantation=) ou le calendrier (?nouvelle=1)
+	let formOpen = $state(!!askedPlanting || page.url.searchParams.has('nouvelle'));
 	let title = $state('');
 	let plantingId = $state<string | null>(askedPlanting);
 	let journalKind = $state<JournalKind>('feeding');

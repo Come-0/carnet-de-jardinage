@@ -756,6 +756,9 @@
 			<!-- Dessiner le plan est rare : un bouton discret, sous le plan -->
 			<p class="edit-row">
 				<button type="button" class="secondary" onclick={startEditing}>Modifier le plan</button>
+				<a class="secondary-link" href={resolve('/jardins/[id]/taches', { id: gardenId }) + '?nouvelle=1'}>
+					<Icon name="bell" size={18} /> Planifier une tâche
+				</a>
 				{#if notPlacedCount > 0}
 					<small>{notPlacedCount} zone(s) ou emplacement(s) pas encore placé(s).</small>
 				{/if}

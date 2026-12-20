@@ -531,6 +531,10 @@
 		>
 			<Icon name="basket" size={26} /> Récolte
 		</button>
+		<!-- Planifier une tâche (engrais, arrosage…) pour cette plante -->
+		<a class="secondary-link quick-link" href={resolve('/jardins/[id]/taches', { id: gardenId }) + `?plantation=${plantingId}`}>
+			<Icon name="bell" size={26} /> Tâche
+		</a>
 	</div>
 
 	{#if openForm === 'noter' || openForm === 'photo'}
@@ -894,16 +898,20 @@
 	/* Les trois gros boutons des gestes de terrain */
 	.quick {
 		display: grid;
-		grid-template-columns: repeat(3, 1fr);
+		grid-template-columns: repeat(4, 1fr);
 		gap: 0.5rem;
 		margin: 1rem 0 0.5rem;
 	}
-	.quick button {
+	/* Quatre grandes cases côte à côte : Noter, Photo, Récolte, Tâche */
+	.quick button,
+	.quick .quick-link {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
+		justify-content: center;
 		gap: 0.2rem;
 		min-height: 72px;
+		padding: 0.5rem 0.2rem;
 	}
 	.quick button[aria-pressed='true'] {
 		color: var(--on-accent);

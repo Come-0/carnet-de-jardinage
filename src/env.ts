@@ -13,5 +13,12 @@ export const variables = defineEnvVars({
 		public: true,
 		static: true,
 		description: 'Clé publique Supabase (Publishable key), faite pour être visible dans le navigateur'
+	},
+	PUBLIC_VAPID_KEY: {
+		public: true,
+		static: true,
+		description: 'Clé publique des notifications (VAPID), faite pour être visible dans le navigateur',
+		// Facultative : sans elle, l'appli marche, simplement sans notifications
+		schema: (value) => value ?? ''
 	}
 });

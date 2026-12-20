@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { gardenPosition, forecast, plantLimits } from '#lib/data/weather.ts';
+	import { gardenPosition, forecast, plantLimits, TownNotFound } from '#lib/data/weather.ts';
 	import { weatherAlerts, type DayForecast, type PlantAlert } from '#lib/weather-alerts.ts';
 	import { today } from '#lib/format.ts';
 	import Icon from './Icon.svelte';
@@ -20,6 +20,7 @@
 	let cold = $state<PlantAlert[]>([]);
 	let heat = $state<PlantAlert[]>([]);
 	let missingTown = $state(false);
+	let unknownTown = $state(''); // la commune indiquée, introuvable
 
 	async function load(id: string) {
 		const position = await gardenPosition(id);
@@ -40,8 +41,10 @@
 		cold = [];
 		heat = [];
 		missingTown = false;
-		load(id).catch(() => {
-			// Sans réseau (ou avant le script 13) : pas de météo, sans message
+		unknownTown = '';
+		load(id).catch((error) => {
+			if (error instanceof TownNotFound) unknownTown = error.message;
+			// Sinon (sans réseau, ou avant le script 13) : pas de météo, sans message
 		});
 	});
 
@@ -95,6 +98,11 @@
 	</section>
 {:else if todayForecast}
 	{@render week()}
+{:else if unknownTown}
+	<p class="hint">
+		Météo : la commune « {unknownTown} » est introuvable. Vérifie son nom, ou indique son code postal,
+		dans les <a href={resolve('/jardins/[id]/reglages', { id: gardenId })}>réglages</a>.
+	</p>
 {:else if missingTown}
 	<p class="hint">
 		Pour la météo, indique la commune du jardin dans les

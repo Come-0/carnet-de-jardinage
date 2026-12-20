@@ -30,8 +30,13 @@
 	const routeId = $derived(page.route.id);
 	const isPlan = $derived(routeId === '/jardins/[id]');
 	const isList = $derived(routeId === '/jardins/[id]/liste');
+	const isCalendar = $derived(routeId === '/jardins/[id]/calendrier');
 	const showBar = $derived(
-		isPlan || isList || routeId === '/jardins/[id]/journal' || routeId === '/jardins/[id]/a-cloturer'
+		isPlan ||
+			isList ||
+			isCalendar ||
+			routeId === '/jardins/[id]/journal' ||
+			routeId === '/jardins/[id]/a-cloturer'
 	);
 
 	const garden = $derived(myGardens.list.find((g) => g.id === gardenId));
@@ -58,8 +63,8 @@
 			<p class="garden-name">{garden?.name ?? ''}</p>
 		{/if}
 
-		{#if isPlan || isList}
-			<!-- Deux façons de voir le même jardin -->
+		{#if isPlan || isList || isCalendar}
+			<!-- Trois façons de voir le même jardin : où (plan), quoi (liste), quand (calendrier) -->
 			<nav class="segmented" aria-label="Affichage du jardin">
 				<a
 					href={resolve('/jardins/[id]', { id: gardenId })}
@@ -70,6 +75,12 @@
 					href={resolve('/jardins/[id]/liste', { id: gardenId })}
 					class:active={isList}
 					aria-current={isList ? 'page' : undefined}><Icon name="list" size={18} /> Liste</a
+				>
+				<a
+					href={resolve('/jardins/[id]/calendrier', { id: gardenId })}
+					class:active={isCalendar}
+					aria-current={isCalendar ? 'page' : undefined}
+					aria-label="Calendrier"><Icon name="calendar" size={18} /><span class="label">Calendrier</span></a
 				>
 			</nav>
 		{/if}
@@ -128,6 +139,15 @@
 		color: var(--accent);
 		font-weight: 600;
 		text-decoration: none;
+	}
+	/* Sur un écran étroit, le calendrier n'a que son icône (le nom reste lu à voix haute) */
+	@media (max-width: 430px) {
+		.segmented a {
+			padding: 0 0.75rem;
+		}
+		.segmented .label {
+			display: none;
+		}
 	}
 	.segmented a.active {
 		color: var(--on-accent);

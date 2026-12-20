@@ -105,7 +105,7 @@ sw.addEventListener('push', (event) => {
 			body: data.body ?? '',
 			icon: full('icons/icon-192.png'),
 			badge: full('icons/icon-192.png'),
-			data: { url: data.url ?? BASE },
+			data: { url: data.url ?? '' },
 			tag: 'carnet-du-jour' // une nouvelle notification du jour remplace la précédente
 		})
 	);
@@ -114,7 +114,8 @@ sw.addEventListener('push', (event) => {
 // Un toucher sur la notification : on ouvre l'appli (ou on revient dessus) à la bonne page
 sw.addEventListener('notificationclick', (event) => {
 	event.notification.close();
-	const target = new URL(event.notification.data?.url ?? BASE, sw.location.origin).href;
+	// L'adresse envoyée est relative à l'appli (« jardins/… ») : on la complète avec sa base
+	const target = new URL(event.notification.data?.url ?? '', sw.registration.scope).href;
 	event.waitUntil(
 		(async () => {
 			const windows = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });

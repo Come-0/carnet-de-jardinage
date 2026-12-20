@@ -21,15 +21,39 @@ export async function gardenPosition(gardenId: string): Promise<Position | null>
 	if (data.latitude !== null && data.longitude !== null) {
 		return { latitude: data.latitude, longitude: data.longitude, town: data.town };
 	}
+	const found = await findTown(data.town);
+	if (!found) throw new TownNotFound(data.town);
+	// On la garde pour la prochaine fois (sans bloquer si ça échoue)
+	await supabase.from('gardens').update(found).eq('id', gardenId);
+	return { ...found, town: data.town };
+}
+
+// La commune n'a pas été trouvée : la page peut le dire clairement
+export class TownNotFound extends Error {}
+
+// Trouver une commune (ou un code postal) → sa position.
+//   1. Le service officiel des communes françaises (geo.api.gouv.fr) : il connaît les
+//      noms actuels, y compris les communes nouvelles (« Belleville-en-Beaujolais »,
+//      née en 2019, qu'Open-Meteo ne connaît que sous son ancien nom) ;
+//   2. sinon, celui d'Open-Meteo, pour les communes hors de France.
+export async function findTown(town: string): Promise<{ latitude: number; longitude: number } | null> {
+	const query = town.trim();
 	// encodeURIComponent : les espaces et accents du nom deviennent sûrs dans une adresse
-	const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(data.town)}&count=1&language=fr`;
-	const response = await fetch(url);
+	const param = /^\d{5}$/.test(query) ? `codePostal=${query}` : `nom=${encodeURIComponent(query)}`;
+	try {
+		const response = await fetch(`https://geo.api.gouv.fr/communes?${param}&fields=centre&boost=population&limit=1`);
+		const commune = response.ok ? (await response.json())[0] : undefined;
+		// centre : un point GeoJSON, dont les coordonnées sont [longitude, latitude]
+		if (commune?.centre) return { latitude: commune.centre.coordinates[1], longitude: commune.centre.coordinates[0] };
+	} catch {
+		// Service indisponible : on essaie l'autre
+	}
+	const response = await fetch(
+		`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=fr`
+	);
 	if (!response.ok) throw new Error('Recherche de la commune impossible pour le moment.');
 	const found = (await response.json()).results?.[0];
-	if (!found) return null;
-	// On la garde pour la prochaine fois (sans bloquer si ça échoue)
-	await supabase.from('gardens').update({ latitude: found.latitude, longitude: found.longitude }).eq('id', gardenId);
-	return { latitude: found.latitude, longitude: found.longitude, town: data.town };
+	return found ? { latitude: found.latitude, longitude: found.longitude } : null;
 }
 
 // Les prévisions des 7 prochains jours. Gardées une heure en mémoire : inutile de
