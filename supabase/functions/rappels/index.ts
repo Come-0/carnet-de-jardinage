@@ -303,17 +303,28 @@ type Subscription = {
 
 // Envoie à une liste d'abonnements ; oublie ceux qui ne répondent plus
 async function deliver(subscriptions: Subscription[], build: (s: Subscription) => Promise<{ title: string; body: string; url?: string } | null>) {
-	const vapid = { publicKey: env('VAPID_PUBLIC_KEY'), privateKey: env('VAPID_PRIVATE_KEY'), subject: env('VAPID_SUBJECT') };
+	// trim() : un espace ou un retour à la ligne collé avec la clé suffirait à la casser
+	const vapid = {
+		publicKey: env('VAPID_PUBLIC_KEY').trim(),
+		privateKey: env('VAPID_PRIVATE_KEY').trim(),
+		subject: env('VAPID_SUBJECT').trim()
+	};
 	let sent = 0;
 	for (const subscription of subscriptions) {
 		const message = await build(subscription);
 		if (!message) continue;
-		const status = await sendPush(subscription, message, vapid);
+		let status: number;
+		try {
+			status = await sendPush(subscription, message, vapid);
+		} catch (error) {
+			throw new Error(`clé VAPID illisible (vérifie VAPID_PUBLIC_KEY et VAPID_PRIVATE_KEY) : ${(error as Error).message}`);
+		}
 		if (status === 404 || status === 410) {
 			await db(`push_subscriptions?id=eq.${subscription.id}`, { method: 'DELETE' });
 		} else if (status < 300) {
 			sent++;
 		} else {
+			// 403 le plus souvent : la clé publique de l'appli n'est pas celle de la paire
 			console.error('Notification refusée', status, subscription.endpoint.slice(0, 40));
 		}
 	}
@@ -329,6 +340,11 @@ const reply = (data: unknown, status = 200) =>
 
 export async function handle(request: Request): Promise<Response> {
 	if (request.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+	// Un secret oublié : on le dit tout de suite, par son nom
+	const missing = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT', 'CRON_SECRET'].filter(
+		(name) => !env(name)
+	);
+	if (missing.length) return reply({ error: `secret(s) manquant(s) dans Supabase : ${missing.join(', ')}` }, 500);
 	try {
 		// 1. Le lancement programmé (toutes les heures) : protégé par le mot de passe CRON_SECRET
 		if (request.headers.get('x-cron-secret')) {

@@ -5,6 +5,7 @@
 // heure, la fonction « rappels » regarde qui doit recevoir son rappel et l'envoie.
 // Voir supabase/14_notifications.sql et supabase/functions/rappels/index.ts.
 import { PUBLIC_VAPID_KEY } from '$app/env/public';
+import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 
 export type PushState =
@@ -100,7 +101,46 @@ export async function changeHour(hour: number): Promise<void> {
 }
 
 // « Essayer » : la fonction envoie tout de suite un rappel à mes téléphones
+// En cas d'échec, le message dit pourquoi, pour savoir quoi corriger dans Supabase.
 export async function sendTest(): Promise<void> {
-	const { error } = await supabase.functions.invoke('rappels', { body: { test: true } });
-	if (error) throw new Error("L'essai n'a pas pu partir : la fonction « rappels » est-elle bien en place dans Supabase ?");
+	const { data, error } = await supabase.functions.invoke('rappels', { body: { test: true } });
+	if (!error) {
+		if (data?.sent === 0) {
+			throw new Error(
+				"La fonction a bien tourné, mais le service de notification a refusé le message. Les deux clés VAPID (la publique dans l'appli, la privée dans Supabase) sont-elles bien de la même paire ?"
+			);
+		}
+		return;
+	}
+	// La fonction a répondu, avec une erreur : on lit son code et son explication
+	if (error instanceof FunctionsHttpError) {
+		const response: Response = error.context;
+		let detail = '';
+		try {
+			const body = await response.clone().json();
+			detail = body.error ?? body.msg ?? body.message ?? '';
+		} catch {
+			detail = await response.text().catch(() => '');
+		}
+		throw new Error(explainFailure(response.status, detail));
+	}
+	// Pas de réponse lisible : la demande a été bloquée avant d'arriver à la fonction
+	if (error instanceof FunctionsFetchError) {
+		throw new Error(
+			"La fonction « rappels » ne répond pas. Les deux causes habituelles : elle n'existe pas sous ce nom exact, ou « Verify JWT » est encore activé dans ses réglages (il bloque la demande avant qu'elle n'arrive)."
+		);
+	}
+	throw new Error(`L'essai n'a pas pu partir : ${error.message}`);
+}
+
+// Un code de réponse et son explication → une phrase qui dit quoi faire
+function explainFailure(status: number, detail: string): string {
+	if (status === 404) return "La fonction « rappels » est introuvable : vérifie qu'elle est déployée sous ce nom exact.";
+	if (detail === 'aucun téléphone abonné')
+		return "Ce téléphone n'est pas enregistré dans Supabase : touche « Désactiver », puis « Recevoir les rappels » à nouveau.";
+	if (detail === 'connexion requise')
+		return "La fonction n'a pas reconnu ta connexion (SUPABASE_SERVICE_ROLE_KEY). Déconnecte-toi puis reconnecte-toi, et réessaie.";
+	if (status === 401)
+		return `Supabase a refusé la demande avant la fonction (${detail || 'code 401'}) : désactive « Verify JWT » dans les réglages de la fonction « rappels ».`;
+	return `La fonction « rappels » a rencontré une erreur (code ${status}) : ${detail || 'regarde ses journaux, dans Supabase → Edge Functions → rappels → Logs'}.`;
 }
