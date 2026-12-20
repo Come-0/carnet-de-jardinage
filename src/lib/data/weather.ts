@@ -1,0 +1,72 @@
+// La météo du jardin, avec Open-Meteo : un service gratuit, sans compte ni clé.
+//   - on trouve une fois la position de la commune du jardin (géocodage),
+//     puis on la garde dans la base (gardens.latitude, longitude) ;
+//   - on demande les températures min et max des 7 prochains jours ;
+//   - on les compare à ce que supportent les plantes en place.
+import { supabase } from './supabase';
+import type { DayForecast, PlantLimits } from '../weather-alerts.ts';
+
+type Position = { latitude: number; longitude: number; town: string };
+
+// La position du jardin : celle gardée dans la base, sinon on la cherche à partir
+// de la commune et on la range. null : pas de commune, ou commune introuvable.
+export async function gardenPosition(gardenId: string): Promise<Position | null> {
+	const { data, error } = await supabase
+		.from('gardens')
+		.select('town, latitude, longitude')
+		.eq('id', gardenId)
+		.single();
+	if (error) throw new Error(error.message);
+	if (!data.town) return null;
+	if (data.latitude !== null && data.longitude !== null) {
+		return { latitude: data.latitude, longitude: data.longitude, town: data.town };
+	}
+	// encodeURIComponent : les espaces et accents du nom deviennent sûrs dans une adresse
+	const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(data.town)}&count=1&language=fr`;
+	const response = await fetch(url);
+	if (!response.ok) throw new Error('Recherche de la commune impossible pour le moment.');
+	const found = (await response.json()).results?.[0];
+	if (!found) return null;
+	// On la garde pour la prochaine fois (sans bloquer si ça échoue)
+	await supabase.from('gardens').update({ latitude: found.latitude, longitude: found.longitude }).eq('id', gardenId);
+	return { latitude: found.latitude, longitude: found.longitude, town: data.town };
+}
+
+// Les prévisions des 7 prochains jours. Gardées une heure en mémoire : inutile de
+// redemander à chaque changement de page.
+const cache = new Map<string, { at: number; days: DayForecast[] }>();
+export async function forecast(latitude: number, longitude: number): Promise<DayForecast[]> {
+	const key = `${latitude.toFixed(2)},${longitude.toFixed(2)}`;
+	const hit = cache.get(key);
+	if (hit && Date.now() - hit.at < 3_600_000) return hit.days;
+	const url =
+		`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
+		'&daily=temperature_2m_min,temperature_2m_max&timezone=auto&forecast_days=7';
+	const response = await fetch(url);
+	if (!response.ok) throw new Error('Météo indisponible pour le moment.');
+	const daily = (await response.json()).daily;
+	// Open-Meteo renvoie trois listes parallèles : les dates, les min, les max
+	const days: DayForecast[] = daily.time.map((day: string, i: number) => ({
+		day,
+		min: daily.temperature_2m_min[i],
+		max: daily.temperature_2m_max[i]
+	}));
+	cache.set(key, { at: Date.now(), days });
+	return days;
+}
+
+// Les plantes en place dans le jardin, avec les températures que supporte leur variété
+export async function plantLimits(gardenId: string): Promise<PlantLimits[]> {
+	const { data, error } = await supabase
+		.from('plantings')
+		.select('variety:varieties(name, min_temp_c, max_temp_c, species:species(name))')
+		.eq('garden_id', gardenId)
+		.eq('status', 'active');
+	if (error) throw new Error(error.message);
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	return data.map((row: any) => ({
+		name: row.variety.name === 'Commune' ? row.variety.species.name : `${row.variety.species.name} ${row.variety.name}`,
+		min: row.variety.min_temp_c === null ? null : Number(row.variety.min_temp_c),
+		max: row.variety.max_temp_c === null ? null : Number(row.variety.max_temp_c)
+	}));
+}

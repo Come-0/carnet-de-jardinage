@@ -29,7 +29,9 @@
 		user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.5-6 8-6s7 1.5 8 6"/>',
 		garden: '<path d="M3 21h18"/><path d="M6 21v-6M10 21v-9M14 21v-6M18 21v-9"/><path d="M10 12c0-2 1.2-3.5 3.5-3.5"/>',
 		chevron: '<path d="M9 6l6 6-6 6"/>',
-		back: '<path d="M19 12H5M11 6l-6 6 6 6"/>'
+		back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+		bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
+		thermometer: '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/><path d="M12 9v8"/>'
 	};
 
 	// `keyof typeof shapes` : seulement les noms qui existent ci-dessus

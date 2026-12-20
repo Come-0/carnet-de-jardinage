@@ -15,6 +15,8 @@
 	import type { LayoutProps } from './$types';
 	import { myGardens, setCurrentGarden } from '#lib/gardens.svelte.ts';
 	import ClosingBanner from '#lib/components/ClosingBanner.svelte';
+	import TasksBanner from '#lib/components/TasksBanner.svelte';
+	import WeatherBanner from '#lib/components/WeatherBanner.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 
 	let { children, params }: LayoutProps = $props();
@@ -74,6 +76,8 @@
 	</div>
 	{#if isPlan || isList}
 		<ClosingBanner {gardenId} />
+		<WeatherBanner {gardenId} />
+		<TasksBanner {gardenId} />
 	{/if}
 {/if}
 

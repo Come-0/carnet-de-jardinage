@@ -53,6 +53,8 @@ type VarietyColumns = {
 	exposure: SunNeed | null;
 	toxicity: Toxicity | null;
 	toxicity_notes: string | null; // ex. « baies ; toxique pour les chats »
+	min_temp_c: number | null; // température minimale supportée (°C), pour les alertes de gel
+	max_temp_c: number | null; // température maximale supportée (°C), pour les alertes de chaleur
 };
 
 // Une variété, avec le nom de son espèce
@@ -77,7 +79,7 @@ export type SpeciesFields = Pick<Species, 'name' | 'tags' | 'size_range' | 'pere
 export type VarietyFields = Omit<VarietyColumns, 'id'>;
 
 // Les colonnes d'une variété, partagées par les lectures ci-dessous
-const VARIETY_COLUMNS = 'id, name, notes, link, exposure, toxicity, toxicity_notes';
+const VARIETY_COLUMNS = 'id, name, notes, link, exposure, toxicity, toxicity_notes, min_temp_c, max_temp_c';
 
 // Traduit les erreurs de la base qu'on peut rencontrer dans le catalogue
 function inFrench(error: { code: string; message: string }, what: 'espèce' | 'variété'): string {
@@ -128,6 +130,8 @@ function toVariety(row: any): Variety {
 		exposure: row.exposure,
 		toxicity: row.toxicity,
 		toxicity_notes: row.toxicity_notes,
+		min_temp_c: row.min_temp_c,
+		max_temp_c: row.max_temp_c,
 		species_id: row.species_id,
 		species_name: row.species.name
 	};
@@ -232,7 +236,9 @@ export async function quickAddPlant(userId: string, speciesName: string, variety
 		link: null,
 		exposure: null,
 		toxicity: null,
-		toxicity_notes: null
+		toxicity_notes: null,
+		min_temp_c: null,
+		max_temp_c: null
 	});
 }
 

@@ -6,8 +6,11 @@
 // « pures », qui calculent un résultat à partir de leurs paramètres, sans rien
 // modifier d'autre. Elles sont faciles à relire et à tester une par une.
 
-// Un rectangle : coin haut-gauche (x, y), largeur w, hauteur h
-export type RectShape = { type: 'rect'; x: number; y: number; w: number; h: number };
+// Un rectangle : coin haut-gauche (x, y), largeur w, hauteur h.
+// angle (facultatif) : le rectangle est tourné de cet angle, en degrés, autour de
+// son centre (sens des aiguilles d'une montre, comme en SVG). x, y, w et h restent
+// ceux du rectangle avant rotation : ses dimensions ne changent pas quand on le tourne.
+export type RectShape = { type: 'rect'; x: number; y: number; w: number; h: number; angle?: number };
 // Un cercle : centre (x, y), rayon r
 export type CircleShape = { type: 'circle'; x: number; y: number; r: number };
 // Un polygone : des points reliés dans l'ordre, le dernier revenant au premier
@@ -74,8 +77,70 @@ export function translate(shape: Shape, dx: number, dy: number): Shape {
 	return { ...shape, x: tidy(shape.x + dx), y: tidy(shape.y + dy) };
 }
 
-// Le rectangle qui entoure une forme (pour un cercle : le carré autour)
+// --- Rotation ---
+
+// Le point p tourné de `degrees` autour de `pivot`.
+// Un angle en degrés se convertit en radians (ce que veulent Math.cos et Math.sin)
+// en multipliant par π / 180.
+export function rotatePoint(p: Point, degrees: number, pivot: Point): Point {
+	const a = (degrees * Math.PI) / 180;
+	const dx = p.x - pivot.x;
+	const dy = p.y - pivot.y;
+	return {
+		x: pivot.x + dx * Math.cos(a) - dy * Math.sin(a),
+		y: pivot.y + dx * Math.sin(a) + dy * Math.cos(a)
+	};
+}
+
+// Un rectangle est-il tourné ? (un angle de 0, ou absent, veut dire non)
+export function isRotated(shape: Shape): shape is RectShape & { angle: number } {
+	return shape.type === 'rect' && !!shape.angle && shape.angle % 360 !== 0;
+}
+
+// Ramène un angle entre -180 et 180 degrés, arrondi au dixième
+export function normalizeAngle(degrees: number): number {
+	let a = degrees % 360;
+	if (a > 180) a -= 360;
+	if (a <= -180) a += 360;
+	return Math.round(a * 10) / 10;
+}
+
+// Une forme tournée de `degrees` autour de `pivot`. Un rectangle reste un rectangle
+// (son centre tourne, et son angle augmente) ; un rond n'a que son centre à tourner.
+export function rotateShape(shape: Shape, degrees: number, pivot: Point): Shape {
+	if (shape.type === 'polygon') {
+		return { type: 'polygon', points: shape.points.map((p) => tidyPoint(rotatePoint(p, degrees, pivot))) };
+	}
+	if (shape.type === 'circle') {
+		return { ...shape, ...tidyPoint(rotatePoint(shape, degrees, pivot)) };
+	}
+	const middle = rotatePoint({ x: shape.x + shape.w / 2, y: shape.y + shape.h / 2 }, degrees, pivot);
+	const angle = normalizeAngle((shape.angle ?? 0) + degrees);
+	const rect: RectShape = { type: 'rect', x: tidy(middle.x - shape.w / 2), y: tidy(middle.y - shape.h / 2), w: shape.w, h: shape.h };
+	// Pas de champ angle quand il vaut 0 : la forme reste comme avant dans la base
+	return angle === 0 ? rect : { ...rect, angle };
+}
+
+function tidyPoint(p: Point): Point {
+	return { x: tidy(p.x), y: tidy(p.y) };
+}
+
+// Le rectangle tourné de `angle` dont deux coins opposés sont `anchor` et `p`
+// (pour l'agrandir par une poignée : le coin opposé reste fixe, l'angle ne change pas).
+// On se place dans le repère du rectangle (on « dé-tourne » p autour de anchor), on
+// lit la largeur et la hauteur, puis on replace le centre dans le jardin.
+export function rotatedRectFromPoints(anchor: Point, p: Point, angle: number): RectShape {
+	const local = rotatePoint(p, -angle, anchor);
+	const w = Math.abs(local.x - anchor.x);
+	const h = Math.abs(local.y - anchor.y);
+	const middle = rotatePoint({ x: (anchor.x + local.x) / 2, y: (anchor.y + local.y) / 2 }, angle, anchor);
+	return { type: 'rect', x: tidy(middle.x - w / 2), y: tidy(middle.y - h / 2), w: tidy(w), h: tidy(h), angle };
+}
+
+// Le rectangle qui entoure une forme (pour un cercle : le carré autour ;
+// pour un rectangle tourné : le rectangle droit qui contient ses quatre coins)
 export function bounds(shape: Shape): RectShape {
+	if (shape.type === 'rect' && isRotated(shape)) return bounds({ type: 'polygon', points: cornersOf(shape) });
 	if (shape.type === 'rect') return shape;
 	if (shape.type === 'polygon') {
 		// Les plus petits et plus grands x et y de tous les points.
@@ -117,6 +182,11 @@ function insidePolygon(points: Point[], point: Point): boolean {
 export function contains(shape: Shape, point: Point): boolean {
 	if (shape.type === 'circle') return distance(point, shape) <= shape.r;
 	if (shape.type === 'polygon') return insidePolygon(shape.points, point);
+	// Un rectangle tourné : on « dé-tourne » le point, puis on teste le rectangle droit
+	if (isRotated(shape)) {
+		const middle = { x: shape.x + shape.w / 2, y: shape.y + shape.h / 2 };
+		return contains({ ...shape, angle: 0 }, rotatePoint(point, -shape.angle, middle));
+	}
 	return (
 		point.x >= shape.x &&
 		point.x <= shape.x + shape.w &&
@@ -141,17 +211,47 @@ export function clampRect(rect: RectShape, limits: RectShape): RectShape | null 
 // La forme d'une plantation est rangée par rapport au coin haut-gauche de son
 // emplacement, pas par rapport au jardin. Ainsi, quand on déplace un carré ou un
 // pot sur le plan, ses plantations le suivent sans rien recalculer dans la base.
+// Pour un bac tourné, la position est rangée « dans le repère du bac », comme
+// s'il était droit : quand on le tourne, ses plantations tournent avec lui.
 
 // Position sur le plan (absolue) → position dans l'emplacement (relative)
 export function toRelative(shape: Shape, locationShape: Shape): Shape {
+	if (isRotated(locationShape)) {
+		const middle = center(locationShape);
+		const straight = rotateShape(shape, -locationShape.angle, middle); // on « dé-tourne »
+		return translate(straight, -locationShape.x, -locationShape.y);
+	}
 	const corner = bounds(locationShape);
 	return translate(shape, -corner.x, -corner.y);
 }
 
 // Position dans l'emplacement (relative) → position sur le plan (absolue)
 export function toAbsolute(shape: Shape, locationShape: Shape): Shape {
+	if (isRotated(locationShape)) {
+		const straight = translate(shape, locationShape.x, locationShape.y);
+		return rotateShape(straight, locationShape.angle, center(locationShape));
+	}
 	const corner = bounds(locationShape);
 	return translate(shape, corner.x, corner.y);
+}
+
+// Une forme tracée sur le plan, rangée dans un emplacement : un rectangle (un rang)
+// est rogné au bord de l'emplacement. Dans un bac tourné, le rang tracé est
+// redressé dans le repère du bac : il suit les côtés du bac, pas ceux de l'écran.
+// Renvoie la forme RELATIVE à l'emplacement, ou null s'il n'en reste rien.
+export function fitToLocation(drawn: Shape, locationShape: Shape | null, limits: RectShape): Shape | null {
+	if (locationShape && isRotated(locationShape) && drawn.type === 'rect') {
+		// Les quatre coins du rang, ramenés dans le repère du bac : le rectangle droit
+		// qui les entoure est le rang redressé
+		const middle = center(locationShape);
+		const turned = cornersOf(drawn).map((corner) => rotatePoint(corner, -locationShape.angle, middle));
+		const straightBac: RectShape = { ...locationShape, angle: 0 };
+		const fitted = clampRect(bounds({ type: 'polygon', points: turned }), straightBac);
+		return fitted ? translate(fitted, -locationShape.x, -locationShape.y) : null;
+	}
+	const fitted = drawn.type === 'rect' ? clampRect(drawn, limits) : drawn;
+	if (!fitted) return null;
+	return locationShape ? toRelative(fitted, locationShape) : fitted;
 }
 
 // --- Poignées de redimensionnement ---
@@ -166,13 +266,8 @@ export function handlesOf(shape: Shape): Handle[] {
 	if (shape.type === 'circle') {
 		return [{ point: { x: shape.x + shape.r, y: shape.y }, anchor: null }]; // sur le bord droit
 	}
-	const { x, y, w, h } = shape; // on sort les quatre champs de l'objet
-	const corners = [
-		{ x, y }, // haut-gauche
-		{ x: x + w, y }, // haut-droite
-		{ x: x + w, y: y + h }, // bas-droite
-		{ x, y: y + h } // bas-gauche
-	];
+	// haut-gauche, haut-droite, bas-droite, bas-gauche (tournés si le rectangle l'est)
+	const corners = cornersOf(shape);
 	// Le coin opposé du coin i est le coin i + 2 (le % 4 revient à 0 après 3)
 	return corners.map((corner, i) => ({ point: corner, anchor: corners[(i + 2) % 4] }));
 }
@@ -208,12 +303,15 @@ export function cornersOf(shape: Shape): Point[] {
 	if (shape.type === 'polygon') return shape.points;
 	if (shape.type === 'circle') return [];
 	const { x, y, w, h } = shape;
-	return [
+	const corners = [
 		{ x, y },
 		{ x: x + w, y },
 		{ x: x + w, y: y + h },
 		{ x, y: y + h }
 	];
+	if (!isRotated(shape)) return corners;
+	const middle = { x: x + w / 2, y: y + h / 2 };
+	return corners.map((corner) => rotatePoint(corner, shape.angle, middle));
 }
 
 // Les côtés d'une ligne brisée : le milieu et la longueur de chacun.
@@ -308,16 +406,8 @@ export function sketchyShape(shape: Shape): Shape {
 		}
 		return { type: 'polygon', points };
 	}
-	const corners =
-		shape.type === 'rect'
-			? [
-					{ x: shape.x, y: shape.y },
-					{ x: shape.x + shape.w, y: shape.y },
-					{ x: shape.x + shape.w, y: shape.y + shape.h },
-					{ x: shape.x, y: shape.y + shape.h }
-				]
-			: shape.points;
-	const box = bounds(shape);
+	const corners = cornersOf(shape); // un rectangle : ses 4 coins, tournés s'il l'est
+	const box = shape.type === 'rect' ? shape : bounds(shape); // la taille de la forme elle-même
 	const size = Math.max(box.w, box.h);
 	return {
 		type: 'polygon',
@@ -413,4 +503,26 @@ export function insideMap(inside: (p: Point) => boolean, area: RectShape, n = 48
 		if (i < 0 || j < 0 || i >= n || j >= n) return false; // hors du rectangle
 		return cells[j * n + i] === 1;
 	};
+}
+
+// L'angle du côté du jardin le plus proche d'un point, ramené entre -45 et 45 degrés :
+// pour « aligner sur le mur » un bac posé contre un côté qui n'est pas droit.
+// (Entre -45 et 45 : le bac tourne le moins possible ; un mur vertical donne 0,
+// le bac reste droit et il suffit au besoin du quart de tour.)
+// Renvoie aussi la distance au côté, pour ne rien proposer si le mur est loin.
+export function nearestWallAngle(outline: Point[], point: Point): { angle: number; distance: number } | null {
+	let best: { angle: number; distance: number } | null = null;
+	for (let i = 0; i < outline.length; i++) {
+		const a = outline[i];
+		const b = outline[(i + 1) % outline.length];
+		if (distance(a, b) === 0) continue;
+		const d = distance(point, closestOnSegment(a, b, point));
+		if (best && d >= best.distance) continue;
+		// Math.atan2 : l'angle (en radians) de la direction a → b
+		let angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+		// Un côté a la même direction tous les 90° pour un rectangle : on ramène entre -45 et 45
+		angle = ((((angle + 45) % 90) + 90) % 90) - 45;
+		best = { angle: Math.round(angle * 10) / 10, distance: d };
+	}
+	return best;
 }

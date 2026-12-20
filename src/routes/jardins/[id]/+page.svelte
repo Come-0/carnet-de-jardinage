@@ -32,13 +32,18 @@
 	} from '#lib/data/plan.ts';
 	import { moveLocation, kindLabels } from '#lib/data/locations.ts';
 	import { exposureLabels } from '#lib/data/zones.ts';
+	import { setPendingPhoto } from '#lib/pending-photo.ts';
+	import { goto } from '$app/navigation';
 	import { statusLabels } from '#lib/data/plantings.ts';
 	import { isDangerous, toxicityLabels } from '#lib/data/catalog.ts';
 	import {
 		bounds,
 		center,
-		clampRect,
 		contains,
+		fitToLocation,
+		isRotated,
+		nearestWallAngle,
+		rotateShape,
 		tidy,
 		toRelative,
 		type Point,
@@ -201,13 +206,64 @@
 		if (selectedLocation && shape?.type === 'rect') {
 			const middle = center(shape);
 			await storeShape('locations', selectedLocation.id, {
-				type: 'rect',
+				...shape, // garde l'angle, s'il est tourné
 				x: tidy(middle.x - shape.h / 2),
 				y: tidy(middle.y - shape.w / 2),
 				w: shape.h,
 				h: shape.w
 			});
 		}
+	}
+
+	// --- Rotation libre d'un rectangle (emplacement ou zone) ---
+	// Le rectangle choisi, s'il en est un (sinon null)
+	const selectedRect = $derived(
+		selected && selected.kind !== 'plantings' && selectedShape?.type === 'rect' ? selectedShape : null
+	);
+	// L'angle tapé dans la case (null : la case est vide pendant la saisie)
+	let angleInput = $state<number | null>(null);
+	// Quand on choisit un autre rectangle, ou qu'il tourne, la case montre son angle
+	$effect(() => {
+		angleInput = selectedRect ? (selectedRect.angle ?? 0) : null;
+	});
+	// Tourne le rectangle choisi pour qu'il ait cet angle (autour de son centre)
+	async function setRectAngle(degrees: number) {
+		if (!selected || !selectedRect || !Number.isFinite(degrees)) return;
+		const turned = rotateShape(selectedRect, degrees - (selectedRect.angle ?? 0), center(selectedRect));
+		angleInput = (turned as { angle?: number }).angle ?? 0;
+		await storeShape(selected.kind as PlanItemKind, selected.id, turned);
+	}
+	// Le côté du jardin le plus proche du rectangle : son angle, s'il est à moins de 2 m
+	const nearestWall = $derived.by(() => {
+		if (!selectedRect || !plan) return null;
+		const border = plan.outline ?? [
+			{ x: 0, y: 0 },
+			{ x: plan.width!, y: 0 },
+			{ x: plan.width!, y: plan.length! },
+			{ x: 0, y: plan.length! }
+		];
+		const wall = nearestWallAngle(border, center(selectedRect));
+		const reach = Math.max(selectedRect.w, selectedRect.h) / 2 + 2;
+		return wall && wall.distance <= reach ? wall : null;
+	});
+
+	// --- Photo depuis le plan, en un geste ---
+	// Le bouton 📷 ouvre l'appareil photo tout de suite ; une fois la photo prise,
+	// la fiche de la plante s'ouvre avec la photo prête à être ajoutée au journal
+	// (voir pending-photo.ts). click() sur la case fichier n'est permis que juste
+	// après un vrai toucher : c'est le cas, on est dans le gestionnaire du bouton.
+	let cameraInput = $state<HTMLInputElement>();
+	let cameraFor = ''; // la plantation photographiée
+	function openCamera(plantingId: string) {
+		cameraFor = plantingId;
+		cameraInput?.click();
+	}
+	function onCameraChosen() {
+		const file = cameraInput?.files?.[0];
+		if (!file || !cameraFor) return;
+		setPendingPhoto(cameraFor, file);
+		if (cameraInput) cameraInput.value = ''; // pour pouvoir reprendre la même ensuite
+		goto(resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId: cameraFor }) + '?action=photo');
 	}
 
 	// Choisir un élément (depuis le menu ou en touchant le plan)
@@ -378,12 +434,19 @@
 				? bounds(location.shape)
 				: ({ type: 'rect', x: 0, y: 0, w: plan.width!, h: plan.length! } as const);
 			const inside = location.shape ? contains(location.shape, center(shape)) : insideGarden(center(shape));
-			const fitted = shape.type === 'rect' ? clampRect(shape, limits) : inside ? shape : null;
-			if (!fitted) {
+			// Un rang tracé est rogné au bord de l'emplacement (et redressé dans un bac
+			// tourné) ; un rang déjà tourné qu'on déplace ou un pied restent tels quels
+			const relative =
+				shape.type === 'rect' && !isRotated(shape)
+					? fitToLocation(shape, reference, limits)
+					: inside
+						? toRelative(shape, reference)
+						: null;
+			if (!relative) {
 				message = 'La plantation doit rester dans son emplacement.';
 				return;
 			}
-			await storeShape('plantings', selected.id, toRelative(fitted, reference));
+			await storeShape('plantings', selected.id, relative);
 		} else {
 			await storeShape(selected.kind, selected.id, shape);
 		}
@@ -462,6 +525,16 @@
 
 <!-- Le titre visible est le nom du jardin, au-dessus (mise en page du jardin) -->
 <h1 class="sr-only">Plan du jardin</h1>
+
+<!-- La case fichier de l'appareil photo, cachée : les boutons 📷 l'ouvrent -->
+<input type="file" accept="image/*" class="sr-only" tabindex="-1" bind:this={cameraInput} onchange={onCameraChosen} />
+
+<!-- Un petit bouton appareil photo à côté d'une plante -->
+{#snippet cameraButton(plantingId: string, label: string)}
+	<button type="button" class="camera" aria-label="Photo de {label}" onclick={() => openCamera(plantingId)}>
+		<Icon name="camera" size={20} />
+	</button>
+{/snippet}
 
 {#if plan && (!plan.width || !plan.length)}
 	<!-- Première visite : il faut d'abord la taille du cadre -->
@@ -598,6 +671,27 @@
 						{#if selectedLocation && !isRound && (selectedShape?.type === 'rect' || (!selectedShape && locationMode === 'declared'))}
 							<button type="button" class="secondary" onclick={rotateQuarter}>↻ Tourner de 90°</button>
 						{/if}
+						<!-- Rotation libre : pour un rectangle posé contre un mur en biais -->
+						{#if selectedRect}
+							{#if nearestWall && nearestWall.angle !== (selectedRect.angle ?? 0)}
+								<button type="button" class="secondary" onclick={() => setRectAngle(nearestWall!.angle)}>
+									∠ Aligner sur le mur ({formatNumber(nearestWall.angle)}°)
+								</button>
+							{/if}
+							<label class="angle">
+								Angle
+								<input
+									type="number"
+									step="1"
+									min="-180"
+									max="180"
+									inputmode="decimal"
+									bind:value={angleInput}
+									onchange={() => angleInput !== null && setRectAngle(angleInput)}
+								/>
+								°
+							</label>
+						{/if}
 						{#if selectedShape}
 							<button type="button" class="secondary" onclick={() => storeShape(selected.kind as PlanItemKind, selected.id, null)}>
 								Retirer du plan
@@ -688,6 +782,7 @@
 										{planting.label}
 									</a>
 									· {statusLabels[planting.status]}
+									{@render cameraButton(planting.id, planting.label)}
 								</li>
 							{:else}
 								<li>Rien pour l'instant.</li>
@@ -706,6 +801,7 @@
 									{planting.label}
 								</a>
 								· {statusLabels[planting.status]}
+								{@render cameraButton(planting.id, planting.label)}
 							</li>
 						{:else}
 							<li>Rien pour l'instant.</li>
@@ -733,9 +829,10 @@
 						<a href={resolve(`/jardins/[id]/plantations/[plantingId]?action=noter`, { id: gardenId, plantingId: selectedPlanting.id })}>
 							<Icon name="pencil" /> Noter
 						</a>
-						<a href={resolve(`/jardins/[id]/plantations/[plantingId]?action=photo`, { id: gardenId, plantingId: selectedPlanting.id })}>
+						<!-- Photo : l'appareil s'ouvre tout de suite (voir openCamera) -->
+						<button type="button" class="secondary" onclick={() => openCamera(selectedPlanting!.id)}>
 							<Icon name="camera" /> Photo
-						</a>
+						</button>
 						<a href={resolve(`/jardins/[id]/plantations/[plantingId]?action=recolte`, { id: gardenId, plantingId: selectedPlanting.id })}>
 							<Icon name="basket" /> Récolte
 						</a>
@@ -840,7 +937,28 @@
 		grid-template-columns: repeat(3, 1fr);
 		gap: 0.4rem;
 	}
-	.quick a {
+	/* Le petit bouton 📷 d'une ligne : discret, mais assez grand pour le doigt */
+	.camera {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 44px;
+		height: 44px;
+		margin-left: 0.2rem;
+		padding: 0;
+		vertical-align: middle;
+		color: var(--accent);
+		background: none;
+		border: none;
+	}
+	.panel li {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0 0.3rem;
+	}
+	.quick a,
+	.quick button {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
@@ -884,7 +1002,17 @@
 	.buttons {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		gap: 0.5rem;
+	}
+	/* La case de l'angle, sur la même ligne que les boutons */
+	.angle {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+	}
+	.angle input {
+		width: 5.5rem;
 	}
 	.hint {
 		color: var(--muted);

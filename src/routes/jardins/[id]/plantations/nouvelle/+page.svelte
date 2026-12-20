@@ -3,6 +3,12 @@
 	Une plante pas encore dans le catalogue ? Le bouton « + Nouvelle plante »
 	ouvre l'ajout express (QuickPlant) juste au-dessus : la plante est créée,
 	puis choisie d'office, sans quitter la page.
+
+	La même plante à plusieurs endroits (des pieds de lavande ici et là) :
+	- le bouton « Enregistrer et planter la même ailleurs » enregistre, puis garde
+	  le formulaire rempli : il ne reste qu'à toucher l'endroit suivant sur le plan ;
+	- depuis la fiche d'une plantation, « Planter la même ailleurs » ouvre cette page
+	  avec …/nouvelle?copie=<id de la plantation> : tout est déjà rempli comme elle.
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
@@ -10,9 +16,10 @@
 	import { resolve } from '$app/paths';
 	import type { PageProps } from './$types';
 	import { listLocations, type GardenLocation } from '#lib/data/locations.ts';
-	import { listPlantableVarieties, varietyLabel, type Variety } from '#lib/data/catalog.ts';
+	import { listPlantableVarieties, type Variety } from '#lib/data/catalog.ts';
 	import {
 		createPlanting,
+		getPlanting,
 		originLabels,
 		type PlantingStatus,
 		type PlantingOrigin
@@ -22,6 +29,7 @@
 	import PlantingPlacer from '#lib/components/PlantingPlacer.svelte';
 	import QuickPlant from '#lib/components/QuickPlant.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import VarietyPicker from '#lib/components/VarietyPicker.svelte';
 	import type { Shape } from '#lib/plan-geometry.ts';
 
 	let { params }: PageProps = $props();
@@ -46,6 +54,23 @@
 	let plantCount = $state<number | null>(null);
 	// La place sur le plan (facultative), relative à l'emplacement
 	let plantingShape = $state<Shape | null>(null);
+
+	// « Planter la même ailleurs » depuis une fiche : …/nouvelle?copie=<id de la plantation>
+	const copyId = page.url.searchParams.get('copie');
+	let copiedFrom = $state(''); // le nom de la plantation copiée, pour le rappeler en haut
+	// Les plantations déjà enregistrées depuis l'ouverture de la page (bouton « … ailleurs »)
+	let savedHere = $state<{ label: string; place: string }[]>([]);
+
+	// Le même résumé regroupé : « Lavande (Pleine terre) × 3 » plutôt que trois fois le nom.
+	// Une Map garde l'ordre d'arrivée ; la clé est le texte, la valeur le nombre.
+	const savedSummary = $derived.by(() => {
+		const counts = new Map<string, number>();
+		for (const s of savedHere) {
+			const key = `${s.label} (${s.place})`;
+			counts.set(key, (counts.get(key) ?? 0) + 1);
+		}
+		return [...counts].map(([text, count]) => (count > 1 ? `${text} × ${count}` : text)).join(', ');
+	});
 
 	// Venue de la page Graines (bouton « Semer ») : …/nouvelle?graines=<id du sachet>
 	const seedId = page.url.searchParams.get('graines');
@@ -72,6 +97,22 @@
 				varietyId = seed.variety_id;
 				origin = seed.sow_method === 'direct' ? 'direct_sown' : 'home_sown';
 			}
+			// Une copie : les mêmes conditions de départ que la plantation d'origine.
+			// L'emplacement aussi (souvent la même pleine terre) ; la place sur le plan,
+			// elle, reste à choisir : c'est tout l'intérêt.
+			if (copyId) {
+				const original = await getPlanting(copyId);
+				varietyId = original.variety_id;
+				locationId = original.location_id;
+				status = original.status === 'planned' ? 'planned' : 'active';
+				plantedOn = original.planted_on;
+				origin = original.origin;
+				plantCount = original.plant_count;
+				copiedFrom =
+					original.variety_name === 'Commune'
+						? original.species_name
+						: `${original.species_name} ${original.variety_name}`;
+			}
 		} catch (error) {
 			message = (error as Error).message;
 		} finally {
@@ -93,6 +134,9 @@
 			message = 'Choisis une variété et un emplacement.';
 			return;
 		}
+		// Quel bouton a envoyé le formulaire ? event.submitter est le bouton cliqué ;
+		// celui « … ailleurs » porte value="again".
+		const again = (event.submitter as HTMLButtonElement | null)?.value === 'again';
 		busy = true;
 		message = '';
 		try {
@@ -107,6 +151,18 @@
 				shape: plantingShape
 			});
 			if (seed && seedUsedUp) await setUsedUp(seed.id, true);
+			if (again) {
+				// On reste sur la page, formulaire rempli : seule la place sur le plan est
+				// remise à zéro, pour toucher l'endroit suivant. L'emplacement est gardé.
+				const place = locations.find((l) => l.id === locationId)?.name ?? '';
+				savedHere = [...savedHere, { label: plantingLabel, place }];
+				plantingShape = null;
+				// Le sachet n'est déclaré épuisé qu'une fois ; ensuite la case se décoche
+				seedUsedUp = false;
+				// Remonter en haut de la page, où s'affiche ce qui vient d'être enregistré
+				window.scrollTo({ top: 0, behavior: 'smooth' });
+				return;
+			}
 			// goto change de page depuis le code, comme un clic sur un lien :
 			// on ouvre directement la fiche de la plantation qu'on vient de créer.
 			await goto(resolve('/jardins/[id]/plantations/[plantingId]', { id: gardenId, plantingId }));
@@ -121,11 +177,30 @@
 </script>
 
 
-<h1>Nouvelle plantation</h1>
+<h1>{copyId ? 'Planter la même ailleurs' : 'Nouvelle plantation'}</h1>
+
+{#if copiedFrom && savedHere.length === 0}
+	<p class="note">
+		Comme <strong>{copiedFrom}</strong> : même variété, même date, même origine.
+		Touche le nouvel endroit sur le plan, puis enregistre.
+	</p>
+{/if}
+
+{#if savedHere.length > 0}
+	<!-- Ce qui a déjà été enregistré depuis cette page -->
+	<div class="note saved" role="status">
+		<p>
+			<strong>{savedHere.length} plantation(s) enregistrée(s)</strong> :
+			{savedSummary}.
+		</p>
+		<p>Touche l'endroit suivant sur le plan, ou change ce qui doit l'être.</p>
+		<a href={resolve('/jardins/[id]', { id: gardenId })}>J'ai fini, voir le plan</a>
+	</div>
+{/if}
 
 {#if seed}
 	<!-- Un semis depuis le stock de graines -->
-	<p class="seed-note">
+	<p class="note">
 		Semis de tes graines : <strong>{seedLabel(seed)}</strong>{seed.quantity ? ` (${seed.quantity})` : ''}.
 	</p>
 {/if}
@@ -145,15 +220,7 @@
 		/>
 	{/if}
 	<form onsubmit={handleCreate}>
-		<label>
-			Variété
-			<select bind:value={varietyId}>
-				<option value={null}>Choisir…</option>
-				{#each varieties as variety (variety.id)}
-					<option value={variety.id}>{varietyLabel(variety)}</option>
-				{/each}
-			</select>
-		</label>
+		<VarietyPicker {varieties} bind:value={varietyId} />
 		{#if !addingPlant && varieties.length > 0}
 			<button type="button" class="secondary small add-button new-plant" onclick={() => (addingPlant = true)}>
 				<Icon name="plus" size={18} /> Nouvelle plante
@@ -177,13 +244,19 @@
 		-->
 		<fieldset>
 			<legend>Où exactement ? (facultatif)</legend>
-			<PlantingPlacer
-				{gardenId}
-				bind:locationId
-				bind:shape={plantingShape}
-				label={plantingLabel}
-				{status}
-			/>
+			<!--
+				{#key savedHere.length} recrée le plan après chaque enregistrement :
+				il se recharge et montre les plantations qu'on vient d'ajouter.
+			-->
+			{#key savedHere.length}
+				<PlantingPlacer
+					{gardenId}
+					bind:locationId
+					bind:shape={plantingShape}
+					label={plantingLabel}
+					{status}
+				/>
+			{/key}
 		</fieldset>
 
 		<label>
@@ -225,7 +298,16 @@
 				<input type="checkbox" bind:checked={seedUsedUp} /> Plus de graines après ce semis (sachet épuisé)
 			</label>
 		{/if}
-		<button type="submit" disabled={busy}>Enregistrer la plantation</button>
+		<!--
+			Deux boutons d'envoi pour le même formulaire. value="again" permet à
+			handleCreate de savoir lequel a été touché (voir event.submitter).
+		-->
+		<div class="actions">
+			<button type="submit" disabled={busy}>Enregistrer la plantation</button>
+			<button type="submit" value="again" class="secondary" disabled={busy}>
+				Enregistrer et planter la même ailleurs
+			</button>
+		</div>
 	</form>
 {/if}
 
@@ -240,10 +322,18 @@
 		margin: 0;
 		min-width: 0; /* sinon un fieldset refuse de rétrécir sous la largeur du plan */
 	}
-	.seed-note {
+	.note {
 		padding: 0.5rem 0.8rem;
 		background: var(--note-bg);
 		border-radius: var(--radius);
+	}
+	.note.saved p {
+		margin: 0 0 0.4rem;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap; /* sur un petit écran, le second bouton passe dessous */
+		gap: 0.6rem;
 	}
 	.new-plant {
 		justify-self: start;

@@ -10,6 +10,7 @@
 	import favicon from '#lib/assets/favicon.svg';
 	import type { LayoutProps } from './$types';
 	import { session, watchSession } from '#lib/session.svelte.ts';
+	import { watchInstall } from '#lib/install.svelte.ts';
 	import { refreshGardens } from '#lib/gardens.svelte.ts';
 	import Login from '#lib/components/Login.svelte';
 	import BottomNav from '#lib/components/BottomNav.svelte';
@@ -18,6 +19,7 @@
 	let { children }: LayoutProps = $props();
 
 	watchSession();
+	watchInstall(); // retient l'invitation « Installer l'appli » de Chrome (voir Plus)
 
 	// Recharge la liste des jardins à chaque connexion.
 	// $effect relance son contenu chaque fois qu'une valeur lue dedans change :

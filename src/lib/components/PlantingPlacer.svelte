@@ -20,7 +20,7 @@
 		type PlanPlanting
 	} from '#lib/data/plan.ts';
 	import type { PlantingStatus } from '#lib/data/plantings.ts';
-	import { bounds, center, clampRect, contains, toRelative, type Shape } from '#lib/plan-geometry.ts';
+	import { bounds, center, contains, fitToLocation, type Shape } from '#lib/plan-geometry.ts';
 
 	type Props = {
 		gardenId: string;
@@ -121,13 +121,14 @@
 			}
 			locationId = target.id; // la page voit le changement (bind:locationId)
 		}
-		// Un rectangle qui déborde est rogné au bord de l'emplacement (ou du jardin)
+		// Un rectangle qui déborde est rogné au bord de l'emplacement (ou du jardin),
+		// et redressé dans un bac tourné (voir fitToLocation)
 		const limits = target.shape
 			? bounds(target.shape)
 			: ({ type: 'rect', x: 0, y: 0, w: plan!.width!, h: plan!.length! } as const);
-		const fitted = drawn.type === 'rect' ? clampRect(drawn, limits) : drawn;
+		const fitted = fitToLocation(drawn, reference, limits);
 		if (!fitted) return;
-		shape = toRelative(fitted, reference);
+		shape = fitted;
 		onchange?.(shape);
 	}
 

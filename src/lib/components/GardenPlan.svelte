@@ -43,6 +43,8 @@
 		tidy,
 		closestOnSegment,
 		cornersOf,
+		rotatedRectFromPoints,
+		isRotated,
 		sketchyPolygon,
 		sketchyShape,
 		niceScale,
@@ -401,6 +403,13 @@
 	const plantDetail = $derived<PlantDetail>(
 		editing || zoomFactor >= 2 ? 'full' : zoomFactor >= 1.2 ? 'species' : 'none'
 	);
+
+	// L'attribut SVG transform d'un rectangle tourné : rotate(angle, centre x, centre y)
+	// le fait tourner autour de son centre. undefined : pas d'attribut du tout.
+	function rectTransform(shape: { x: number; y: number; w: number; h: number; angle?: number }) {
+		if (!shape.angle) return undefined;
+		return `rotate(${shape.angle} ${shape.x + shape.w / 2} ${shape.y + shape.h / 2})`;
+	}
 
 	// --- La mémoire des places de noms de zone ---
 	// Chercher les places (labelSpots) demande des milliers de petits calculs. Les
@@ -920,7 +929,10 @@
 		} else if (drag.mode === 'move') {
 			draft = translate(drag.original, p.x - drag.start.x, p.y - drag.start.y);
 		} else if (drag.mode === 'resize') {
-			if (drag.anchor) {
+			if (drag.anchor && isRotated(drag.original)) {
+				// Un rectangle tourné garde son angle : on l'agrandit dans son propre repère
+				draft = rotatedRectFromPoints(drag.anchor, p, drag.original.angle);
+			} else if (drag.anchor) {
 				draft = rectFromPoints(drag.anchor, p); // le coin opposé reste fixe
 			} else if (drag.original.type === 'circle') {
 				draft = circleFromPoints(drag.original, p); // le centre reste fixe
@@ -1070,11 +1082,13 @@
 			data-id={item?.id}
 		/>
 	{:else}
+		<!-- transform : un rectangle tourné l'est autour de son centre (voir rectTransform) -->
 		<rect
 			x={shape.x}
 			y={shape.y}
 			width={shape.w}
 			height={shape.h}
+			transform={rectTransform(shape)}
 			style={fill ? `fill: ${fill}` : undefined}
 			class={cls}
 			class:selected={isSelected}
@@ -1091,7 +1105,7 @@
 	{:else if shape.type === 'polygon'}
 		<polygon points={toSvgPoints(shape.points)} />
 	{:else}
-		<rect x={shape.x} y={shape.y} width={shape.w} height={shape.h} />
+		<rect x={shape.x} y={shape.y} width={shape.w} height={shape.h} transform={rectTransform(shape)} />
 	{/if}
 {/snippet}
 

@@ -9,7 +9,8 @@
 	import { session } from '#lib/session.svelte.ts';
 	import { myGardens, currentGardenId } from '#lib/gardens.svelte.ts';
 	import { signOut } from '#lib/data/auth.ts';
-	import { exportAllData, downloadJson } from '#lib/data/export.ts';
+	import { exportAllData, downloadJson, exportWithPhotos, downloadBytes } from '#lib/data/export.ts';
+	import { install, askInstall } from '#lib/install.svelte.ts';
 	import { today } from '#lib/format.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import NewGardenForm from '#lib/components/NewGardenForm.svelte';
@@ -27,7 +28,29 @@
 	let creating = $state(false); // le formulaire « nouveau jardin » est-il ouvert ?
 	let message = $state('');
 
-	// Sauvegarde : télécharge toutes mes données dans un fichier JSON
+	// Sauvegarde complète : données + photos dans un zip
+	let zipProgress = $state(''); // « Photos : 12 / 40 » pendant le téléchargement
+	async function handleZipExport() {
+		exportBusy = true;
+		message = '';
+		try {
+			const result = await exportWithPhotos((done, total) => {
+				zipProgress = total ? `Photos : ${done} / ${total}…` : 'Préparation…';
+			});
+			zipProgress = '';
+			downloadBytes(result.zip, `carnet-de-jardinage-${today()}.zip`, 'application/zip');
+			message =
+				`Sauvegarde téléchargée, avec ${result.photoCount} photo(s).` +
+				(result.missing.length ? ` ${result.missing.length} photo(s) introuvable(s), listées dans LISEZMOI.txt.` : '');
+		} catch (error) {
+			message = (error as Error).message;
+		} finally {
+			exportBusy = false;
+			zipProgress = '';
+		}
+	}
+
+	// Sauvegarde simple : seulement les données, dans un fichier JSON
 	let exportBusy = $state(false);
 	async function handleExport() {
 		exportBusy = true;
@@ -85,6 +108,12 @@
 			'contour, zones, bacs et pots'
 		)}
 		{@render row(
+			resolve('/jardins/[id]/taches', { id: gardenId }),
+			'bell',
+			'Tâches',
+			'engrais, arrosages, traitements à répéter'
+		)}
+		{@render row(
 			resolve('/jardins/[id]/a-cloturer', { id: gardenId }),
 			'check',
 			'À clôturer',
@@ -112,14 +141,38 @@
 	</button>
 {/if}
 
+<h2>Installer l'appli</h2>
+{#if install.installed}
+	<p>L'appli est installée sur cet appareil.</p>
+{:else if install.prompt}
+	<p>Une icône sur l'écran d'accueil, et l'appli s'ouvre en plein écran, sans barre de navigateur.</p>
+	<button type="button" class="add-button" onclick={askInstall}>
+		<Icon name="download" size={18} /> Installer sur l'écran d'accueil
+	</button>
+{:else}
+	<!-- Firefox et Safari ne proposent pas de bouton : on dit où trouver le menu -->
+	<p>Pour avoir l'appli sur l'écran d'accueil, en plein écran :</p>
+	<ul class="install-steps">
+		<li><strong>Firefox (Android)</strong> : menu ⋮ → « Ajouter à l'écran d'accueil » (ou « Installer »).</li>
+		<li><strong>Chrome (Android)</strong> : menu ⋮ → « Installer l'application ».</li>
+		<li><strong>iPhone (Safari)</strong> : bouton Partager → « Sur l'écran d'accueil ».</li>
+	</ul>
+{/if}
+
 <h2>Sauvegarde</h2>
 <p>
-	Télécharge toutes tes données (jardins, plantations, journal, récoltes…) dans un fichier, à garder
-	en lieu sûr. Pense à le faire de temps en temps.
+	Télécharge toutes tes données (jardins, plantations, journal, récoltes…) et tes photos dans un
+	fichier zip, à garder en lieu sûr. Pense à le faire de temps en temps.
 </p>
-<button type="button" class="add-button" onclick={handleExport} disabled={exportBusy}>
-	<Icon name="download" size={18} /> Télécharger mes données
+<button type="button" class="add-button" onclick={handleZipExport} disabled={exportBusy}>
+	<Icon name="download" size={18} /> Télécharger données et photos (zip)
 </button>
+{#if zipProgress}<p class="progress" role="status">{zipProgress}</p>{/if}
+<p>
+	<button type="button" class="link-button" onclick={handleExport} disabled={exportBusy}>
+		Seulement les données, sans les photos (fichier JSON, léger)
+	</button>
+</p>
 
 <h2>Apparence</h2>
 <!--
@@ -151,6 +204,25 @@
 {/if}
 
 <style>
+	.install-steps {
+		padding-left: 1.2rem;
+	}
+	.install-steps li {
+		margin: 0.3rem 0;
+	}
+	/* Un bouton qui a l'air d'un lien : pour le choix secondaire */
+	.link-button {
+		background: none;
+		border: none;
+		padding: 0.5rem 0;
+		color: var(--accent);
+		text-decoration: underline;
+		font: inherit;
+		cursor: pointer;
+	}
+	.progress {
+		color: var(--muted);
+	}
 	.account {
 		display: flex;
 		align-items: center;

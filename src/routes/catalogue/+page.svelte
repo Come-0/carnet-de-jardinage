@@ -35,6 +35,7 @@
 	import VarietyForm from '#lib/components/VarietyForm.svelte';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import { matches } from '#lib/search.ts';
 
 	let speciesList = $state<Species[]>([]);
 	let message = $state('');
@@ -43,6 +44,7 @@
 	let selectedTags = $state<string[]>([]); // les usages cochés (une espèce doit les avoir tous)
 	let onlyPerennial = $state(false);
 	let sortBy = $state<SpeciesSort>('name');
+	let query = $state(''); // la recherche par écrit (espèce, variété ou usage)
 
 	const tags = $derived(tagCounts(speciesList));
 	const suggestions = $derived(tagSuggestions(speciesList));
@@ -51,7 +53,11 @@
 	const shown = $derived(
 		sortSpecies(
 			speciesList.filter(
-				(s) => selectedTags.every((tag) => s.tags.includes(tag)) && (!onlyPerennial || s.perennial)
+				(s) =>
+					selectedTags.every((tag) => s.tags.includes(tag)) &&
+					(!onlyPerennial || s.perennial) &&
+					// Le nom de l'espèce, de ses variétés et ses usages, mis bout à bout
+					matches([s.name, ...s.varieties.map((v) => v.name), ...s.tags].join(' '), query)
 			),
 			sortBy
 		)
@@ -66,6 +72,7 @@
 	function clearFilters() {
 		selectedTags = [];
 		onlyPerennial = false;
+		query = '';
 	}
 
 	// Une espèce dont on ne connaît pas encore la variété (seulement « Commune »)
@@ -223,13 +230,21 @@
 	</div>
 {/if}
 
-<!-- Filtres : un toucher coche ou décoche un usage. Une seule ligne, qu'on fait défiler -->
+<!-- Recherche par écrit, puis filtres : un toucher coche ou décoche un usage -->
 {#if speciesList.length > 0}
+	<input
+		class="search"
+		type="search"
+		bind:value={query}
+		placeholder="Chercher une plante, une variété, un usage…"
+		aria-label="Chercher dans le catalogue"
+		autocomplete="off"
+	/>
 	<div class="pills scroll" role="group" aria-label="Filtrer par usage">
 		<button
 			type="button"
 			class="pill"
-			class:active={selectedTags.length === 0 && !onlyPerennial}
+			class:active={selectedTags.length === 0 && !onlyPerennial && !query.trim()}
 			onclick={clearFilters}>Tout ({speciesList.length})</button
 		>
 		{#each tags as { tag, count } (tag)}
@@ -321,7 +336,7 @@
 			dont tu ne connais pas la variété garde la variété « Commune ».
 		</p>
 	{:else}
-		<p>Aucune espèce ne porte tous ces usages.</p>
+		<p>Aucune espèce ne correspond à la recherche et aux usages choisis.</p>
 	{/if}
 {/each}
 
@@ -374,6 +389,10 @@
 {/if}
 
 <style>
+	.search {
+		width: 100%;
+		margin-bottom: 0.6rem;
+	}
 	.add-row {
 		display: flex;
 		flex-wrap: wrap;

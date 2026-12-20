@@ -11,7 +11,9 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { goto, beforeNavigate } from '$app/navigation';
+	import { takePendingPhoto } from '#lib/pending-photo.ts';
+	import { listTasks, nextDue, repeatText, whenText, type Task } from '#lib/data/tasks.ts';
 	import type { PageProps } from './$types';
 	import {
 		getPlanting,
@@ -26,7 +28,6 @@
 	} from '#lib/data/plantings.ts';
 	import {
 		listPlantableVarieties,
-		varietyLabel,
 		isDangerous,
 		toxicityLabels,
 		type Variety
@@ -50,6 +51,7 @@
 	import PlantingPlacer from '#lib/components/PlantingPlacer.svelte';
 	import HistoryList from '#lib/components/HistoryList.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import VarietyPicker from '#lib/components/VarietyPicker.svelte';
 	import type { Shape } from '#lib/plan-geometry.ts';
 	import { today, formatDate, formatNumber } from '#lib/format.ts';
 
@@ -70,6 +72,14 @@
 				? planting.species_name
 				: `${planting.species_name} ${planting.variety_name}`
 	);
+
+	// « Planter la même ailleurs » : le formulaire de nouvelle plantation, prérempli
+	// comme celle-ci (voir ?copie= dans plantations/nouvelle)
+	const copyHref = $derived(
+		resolve('/jardins/[id]/plantations/nouvelle', { id: gardenId }) + `?copie=${plantingId}`
+	);
+
+	let plantTasks = $state<Task[]>([]);
 
 	// --- Le formulaire ouvert sous les trois gros boutons (un seul à la fois) ---
 	type QuickForm = 'noter' | 'photo' | 'recolte';
@@ -142,6 +152,28 @@
 		photoPreview = file ? URL.createObjectURL(file) : null;
 	}
 
+	// Une photo prise depuis le plan (bouton 📷) attend peut-être cette fiche :
+	// on la reprend, le formulaire s'ouvre avec son aperçu
+	// ($effect : relancé si l'on passe d'une fiche à l'autre)
+	$effect(() => {
+		const pendingFile = takePendingPhoto(plantingId);
+		if (pendingFile) {
+			openForm = 'photo';
+			photoFile = pendingFile;
+			photoPreview = URL.createObjectURL(pendingFile);
+		}
+	});
+
+	// Une photo choisie mais pas encore ajoutée au journal : on prévient avant de
+	// quitter la fiche, pour ne pas la perdre par oubli
+	beforeNavigate(({ cancel, type }) => {
+		if (!photoFile || entryBusy) return;
+		// Fermer l'onglet ou recharger (type 'leave') : cancel() suffit, le navigateur
+		// pose lui-même la question. Sinon, on la pose nous-mêmes.
+		if (type === 'leave') cancel();
+		else if (!confirm("La photo n'est pas encore dans le journal. Quitter quand même ?")) cancel();
+	});
+
 	function clearPhoto() {
 		if (photoPreview) URL.revokeObjectURL(photoPreview);
 		photoFile = null;
@@ -192,6 +224,10 @@
 			fillReviewForm(planting);
 			harvests = await listHarvests(plantingId);
 			await loadJournal();
+			// Les tâches de cette plante (sans bloquer la fiche si le script 13 manque)
+			plantTasks = (await listTasks(planting.garden_id).catch(() => [])).filter(
+				(task) => task.planting_id === plantingId
+			);
 		} catch (error) {
 			message = (error as Error).message;
 		}
@@ -439,6 +475,9 @@
 				{#if planting.variety_link}
 					<a href={planting.variety_link} target="_blank" rel="noreferrer">Conseils de culture ↗</a>
 				{/if}
+				{#if planting.status === 'planned' || planting.status === 'active'}
+					<a href={copyHref}>Planter la même ailleurs</a>
+				{/if}
 				<button type="button" class="secondary" onclick={startEditingConditions}>
 					Modifier les conditions de départ
 				</button>
@@ -498,9 +537,15 @@
 		<form onsubmit={handleAddEntry}>
 			{#if photoPreview}
 				<img class="preview" src={photoPreview} alt="Aperçu de ce qui sera ajouté au journal" />
+				<!--
+					Le bouton d'enregistrement juste sous la photo : plus besoin de
+					descendre jusqu'en bas (on oubliait d'ajouter la photo au journal).
+					Le texte, le type et la date, en dessous, restent facultatifs.
+				-->
 				<div class="buttons">
-					<button type="button" class="secondary small" onclick={() => photoInput?.click()}>Changer de photo</button>
-					<button type="button" class="secondary small" onclick={clearPhoto}>Retirer la photo</button>
+					<button type="submit" disabled={entryBusy}>Ajouter au journal</button>
+					<button type="button" class="secondary small" onclick={() => photoInput?.click()}>Changer</button>
+					<button type="button" class="secondary small" onclick={clearPhoto}>Retirer</button>
 				</div>
 			{:else}
 				<button type="button" class="secondary add-button" onclick={() => photoInput?.click()}>
@@ -528,7 +573,7 @@
 			</div>
 			<div class="buttons">
 				<button type="submit" disabled={entryBusy}>Ajouter au journal</button>
-				<button type="button" class="secondary" onclick={() => (openForm = null)}>Annuler</button>
+				<button type="button" class="secondary" onclick={() => { clearPhoto(); openForm = null; }}>Annuler</button>
 			</div>
 		</form>
 	{:else if openForm === 'recolte'}
@@ -586,20 +631,29 @@
 	{/if}
 	<HistoryList events={history} {urls} {gardenId} ondelete={handleDeleteEvent} />
 
+	<!-- Les tâches de cette plante (engrais, arrosages…), et un lien pour en ajouter -->
+	<section class="plant-tasks">
+		<h2>Tâches</h2>
+		{#if plantTasks.length > 0}
+			<ul>
+				{#each plantTasks as task (task.id)}
+					<li>
+						<strong>{task.title}</strong> · {repeatText(task.every_days)}
+						{#if nextDue(task)}· {whenText(nextDue(task)!, today())}{:else}· terminée{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<a href={resolve('/jardins/[id]/taches', { id: gardenId }) + `?plantation=${plantingId}`}>+ Ajouter une tâche</a>
+	</section>
+
 	<!-- Repliés : ce qu'on consulte ou corrige rarement -->
 	<details class="fold" bind:open={conditionsOpen} bind:this={conditionsSection}>
 		<summary>Conditions de départ</summary>
 		<div class="fold-body">
 			{#if editingConditions}
 				<form onsubmit={handleSaveConditions}>
-					<label>
-						Variété
-						<select bind:value={condVarietyId}>
-							{#each varietyOptions as variety (variety.id)}
-								<option value={variety.id}>{varietyLabel(variety)}</option>
-							{/each}
-						</select>
-					</label>
+					<VarietyPicker varieties={varietyOptions} bind:value={condVarietyId} />
 					<label>
 						Emplacement
 						<select bind:value={condLocationId}>
@@ -675,6 +729,8 @@
 						/>
 					{/key}
 				{/if}
+				<!-- La même plante à un autre endroit, sans tout ressaisir -->
+				<a class="copy-link" href={copyHref}>+ Planter la même ailleurs</a>
 			</div>
 		</details>
 	{/if}
@@ -751,6 +807,21 @@
 {/if}
 
 <style>
+	.plant-tasks ul {
+		margin: 0 0 0.3rem;
+		padding-left: 1.1rem;
+	}
+	.plant-tasks a {
+		display: inline-block;
+		padding: 0.4rem 0;
+		font-weight: 600;
+	}
+	.copy-link {
+		display: inline-block;
+		margin-top: 0.6rem;
+		padding: 0.5rem 0; /* une cible assez haute pour le doigt */
+		font-weight: 600;
+	}
 	/* L'en-tête : le titre à gauche, la photo et le menu ⋮ à droite */
 	.head {
 		display: flex;

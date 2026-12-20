@@ -31,6 +31,9 @@
 	let exposure = $state<SunNeed | null>(initial?.exposure ?? null);
 	let toxicity = $state<Toxicity | null>(initial?.toxicity ?? null);
 	let toxicityNotes = $state(initial?.toxicity_notes ?? '');
+	// Les températures supportées (facultatives) : pour les alertes météo
+	let minTemp = $state<number | null>(initial?.min_temp_c ?? null);
+	let maxTemp = $state<number | null>(initial?.max_temp_c ?? null);
 	let busy = $state(false);
 
 	async function handleSubmit(event: SubmitEvent) {
@@ -44,7 +47,10 @@
 				exposure,
 				toxicity,
 				// Des précisions n'ont de sens que pour une plante dangereuse
-				toxicity_notes: toxicity && toxicity !== 'none' ? toxicityNotes.trim() || null : null
+				toxicity_notes: toxicity && toxicity !== 'none' ? toxicityNotes.trim() || null : null,
+				// Une case vide donne null (ou une chaîne vide) : on range null
+				min_temp_c: typeof minTemp === 'number' ? minTemp : null,
+				max_temp_c: typeof maxTemp === 'number' ? maxTemp : null
 			});
 			if (!initial) {
 				name = '';
@@ -53,6 +59,8 @@
 				exposure = null;
 				toxicity = null;
 				toxicityNotes = '';
+				minTemp = null;
+				maxTemp = null;
 			}
 		} catch {
 			// La page a déjà affiché l'erreur
@@ -96,6 +104,19 @@
 			<input type="text" bind:value={toxicityNotes} placeholder="quelle partie, pour qui (enfants, chats…)" />
 		</label>
 	{/if}
+	<!-- Pour les alertes météo : facultatif, laisse vide si tu ne sais pas -->
+	<fieldset class="temps">
+		<legend>Températures supportées (facultatif)</legend>
+		<label>
+			Jusqu'à (froid)
+			<span class="unit"><input type="number" step="1" min="-60" max="60" bind:value={minTemp} placeholder="ex. -10" /> °C</span>
+		</label>
+		<label>
+			Jusqu'à (chaleur)
+			<span class="unit"><input type="number" step="1" min="-60" max="70" bind:value={maxTemp} placeholder="ex. 35" /> °C</span>
+		</label>
+		<small>Une alerte s'affiche sur le plan quand la météo prévoit plus froid ou plus chaud.</small>
+	</fieldset>
 	<label>
 		Lien vers des conseils de culture (facultatif)
 		<!-- type="url" : le navigateur vérifie que c'est une adresse web complète -->
@@ -110,6 +131,25 @@
 </form>
 
 <style>
+	.temps {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 0.5rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+	}
+	.temps small {
+		grid-column: 1 / -1;
+		color: var(--muted);
+	}
+	.unit {
+		display: flex;
+		align-items: center;
+		gap: 0.3rem;
+	}
+	.unit input {
+		width: 100%;
+	}
 	.buttons {
 		display: flex;
 		gap: 0.5rem;
