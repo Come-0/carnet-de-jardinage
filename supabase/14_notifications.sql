@@ -25,6 +25,7 @@ create table if not exists push_subscriptions (
 create index if not exists push_subscriptions_user_idx on push_subscriptions (user_id);
 
 grant select, insert, update, delete on push_subscriptions to authenticated;
+-- (les droits de la fonction « rappels », qui travaille avec service_role : voir 16_droits_rappels.sql)
 alter table push_subscriptions enable row level security;
 
 -- Chacun ne voit et ne gère que ses propres téléphones
