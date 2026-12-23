@@ -7,6 +7,7 @@
 	« Nouvelle espèce » (c'est ce que fait le bouton « + » de la barre du bas).
 -->
 <script lang="ts">
+	import HelpButton from '#lib/components/HelpButton.svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { session } from '#lib/session.svelte.ts';
@@ -191,7 +192,10 @@
 	load();
 </script>
 
-<h1>Mon catalogue</h1>
+<div class="title-row">
+	<h1>Mon catalogue</h1>
+	<HelpButton topic="catalogue" />
+</div>
 
 <!-- Les ajouts : des boutons qui ouvrent leur formulaire, plutôt que des formulaires toujours affichés -->
 {#if creating === 'espece'}

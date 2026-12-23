@@ -7,6 +7,7 @@
 	(lien « + Ajouter une tâche » de la fiche d'une plantation).
 -->
 <script lang="ts">
+	import HelpButton from '#lib/components/HelpButton.svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import type { PageProps } from './$types';
@@ -149,7 +150,10 @@
 	load();
 </script>
 
-<h1>Tâches</h1>
+<div class="title-row">
+	<h1>Tâches</h1>
+	<HelpButton topic="taches" />
+</div>
 
 {#if message}<p class="message" role="status">{message}</p>{/if}
 

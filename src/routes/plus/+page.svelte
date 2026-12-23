@@ -4,6 +4,7 @@
 	réglages et dessin du jardin, catalogue, mes jardins, sauvegarde, compte.
 -->
 <script lang="ts">
+	import HelpButton from '#lib/components/HelpButton.svelte';
 	import { resolve } from '$app/paths';
 	import type { ComponentProps } from 'svelte';
 	import { session } from '#lib/session.svelte.ts';
@@ -11,6 +12,8 @@
 	import { signOut } from '#lib/data/auth.ts';
 	import { exportAllData, downloadJson, exportWithPhotos, downloadBytes } from '#lib/data/export.ts';
 	import { install, askInstall } from '#lib/install.svelte.ts';
+	import { setTourSeen } from '#lib/tour.ts';
+	import { goto } from '$app/navigation';
 	import {
 		pushState,
 		subscribe,
@@ -108,7 +111,10 @@
 	}
 </script>
 
-<h1>Plus</h1>
+<div class="title-row">
+	<h1>Plus</h1>
+	<HelpButton topic="plus" />
+</div>
 
 <!--
 	Une ligne de la liste : icône, texte, chevron. Un snippet, car il revient souvent.
@@ -220,6 +226,19 @@
 			Désactiver
 		</button>
 	</div>
+{/if}
+
+<h2>Aide</h2>
+<p>Le « ? » en haut de chaque page explique ses boutons.</p>
+{#if gardenId}
+	<button
+		type="button"
+		class="secondary"
+		onclick={() => {
+			setTourSeen(false); // la visite repart au prochain affichage du plan
+			goto(resolve('/jardins/[id]', { id: gardenId }));
+		}}>Revoir la visite</button
+	>
 {/if}
 
 <h2>Installer l'appli</h2>

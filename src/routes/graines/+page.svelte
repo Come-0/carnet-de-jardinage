@@ -5,6 +5,7 @@
 	fréquent) ; toucher la ligne ouvre le reste (modifier, épuisé, supprimer).
 -->
 <script lang="ts">
+	import HelpButton from '#lib/components/HelpButton.svelte';
 	import { resolve } from '$app/paths';
 	import { session } from '#lib/session.svelte.ts';
 	import { myGardens } from '#lib/gardens.svelte.ts';
@@ -108,7 +109,10 @@
 
 <a class="back" href={resolve('/plus')}><Icon name="back" size={18} /> Plus</a>
 
-<h1>Mes graines</h1>
+<div class="title-row">
+	<h1>Mes graines</h1>
+	<HelpButton topic="graines" />
+</div>
 
 <!-- Le formulaire d'ajout reste fermé tant qu'on n'en a pas besoin -->
 {#if adding}

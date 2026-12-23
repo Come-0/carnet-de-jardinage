@@ -16,6 +16,9 @@
 	import { myGardens, setCurrentGarden } from '#lib/gardens.svelte.ts';
 	import ClosingBanner from '#lib/components/ClosingBanner.svelte';
 	import TasksBanner from '#lib/components/TasksBanner.svelte';
+	import HelpButton from '#lib/components/HelpButton.svelte';
+	import Tour from '#lib/components/Tour.svelte';
+	import { tourSteps, tourSeen, setTourSeen } from '#lib/tour.ts';
 	import WeatherBanner from '#lib/components/WeatherBanner.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 
@@ -31,6 +34,23 @@
 	const isPlan = $derived(routeId === '/jardins/[id]');
 	const isList = $derived(routeId === '/jardins/[id]/liste');
 	const isCalendar = $derived(routeId === '/jardins/[id]/calendrier');
+	// La visite guidée : à la première ouverture du plan sur cet appareil (ou après
+	// « Revoir la visite » dans Plus). Un court délai laisse le plan se dessiner.
+	let touring = $state(false);
+	$effect(() => {
+		if (!isPlan || tourSeen()) return;
+		const timer = setTimeout(() => (touring = true), 900);
+		return () => clearTimeout(timer);
+	});
+	function endTour() {
+		touring = false;
+		setTourSeen(true);
+	}
+
+	// Le sujet de l'aide (« ? ») selon la page affichée
+	const helpTopic = $derived(
+		isPlan ? 'plan' : isList ? 'liste' : isCalendar ? 'calendrier' : routeId === '/jardins/[id]/journal' ? 'journal' : ''
+	);
 	const showBar = $derived(
 		isPlan ||
 			isList ||
@@ -62,6 +82,8 @@
 		{:else}
 			<p class="garden-name">{garden?.name ?? ''}</p>
 		{/if}
+		<!-- L'aide de la page affichée -->
+		<HelpButton topic={helpTopic} />
 
 		{#if isPlan || isList || isCalendar}
 			<!-- Trois façons de voir le même jardin : où (plan), quoi (liste), quand (calendrier) -->
@@ -94,11 +116,14 @@
 
 {@render children()}
 
+{#if touring}
+	<Tour steps={tourSteps} onfinish={endTour} />
+{/if}
+
 <style>
 	.garden-bar {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
 		flex-wrap: wrap;
 		gap: 0.5rem;
 		margin: 0 0 0.75rem;
@@ -124,6 +149,10 @@
 		border-color: var(--border);
 	}
 	/* Le choix Plan / Liste : deux boutons collés, celui affiché en vert plein */
+	/* Le « ? » suit le nom du jardin ; Plan / Liste / Calendrier partent à droite */
+	.garden-bar .segmented {
+		margin-left: auto;
+	}
 	.segmented {
 		display: inline-flex;
 		border: 1px solid var(--accent);

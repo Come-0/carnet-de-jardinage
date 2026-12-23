@@ -6,6 +6,7 @@
 	création restent fermés derrière un bouton « + Nouvelle zone », etc.
 -->
 <script lang="ts">
+	import HelpButton from '#lib/components/HelpButton.svelte';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import type { PageProps } from './$types';
@@ -315,7 +316,10 @@
 <a class="back" href={resolve('/plus')}><Icon name="back" size={18} /> Plus</a>
 
 {#if garden}
-	<h1>Réglages : {garden.name}</h1>
+	<div class="title-row">
+		<h1>Réglages : {garden.name}</h1>
+		<HelpButton topic="reglages" />
+	</div>
 
 	<h2>Le jardin</h2>
 	{#if editingGarden}

@@ -9,6 +9,7 @@
 	formulaire : c'est ce qu'utilisent le bouton « + » et le plan.
 -->
 <script lang="ts">
+	import HelpButton from '#lib/components/HelpButton.svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { goto, beforeNavigate } from '$app/navigation';
@@ -469,7 +470,10 @@
 -->
 <input type="file" accept="image/*" class="sr-only" tabindex="-1" bind:this={photoInput} onchange={onPhotoChosen} />
 
-<a class="back" href={resolve('/jardins/[id]', { id: gardenId })}><Icon name="back" size={18} /> Jardin</a>
+<div class="title-row">
+	<a class="back" href={resolve('/jardins/[id]', { id: gardenId })}><Icon name="back" size={18} /> Jardin</a>
+	<HelpButton topic="fiche" />
+</div>
 
 {#if planting}
 	<div class="head">

@@ -544,3 +544,14 @@ button.danger-button {
 		animation: none !important;
 	}
 }
+
+/* Un titre de page suivi du bouton d'aide « ? » */
+.title-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+}
+.title-row h1 {
+	margin-right: auto;
+}

@@ -33,6 +33,7 @@
 	import { moveLocation, kindLabels } from '#lib/data/locations.ts';
 	import { exposureLabels } from '#lib/data/zones.ts';
 	import { setPendingPhoto } from '#lib/pending-photo.ts';
+	import FirstSteps from '#lib/components/FirstSteps.svelte';
 	import { goto } from '$app/navigation';
 	import { statusLabels } from '#lib/data/plantings.ts';
 	import { isDangerous, toxicityLabels } from '#lib/data/catalog.ts';
@@ -763,6 +764,15 @@
 					<small>{notPlacedCount} zone(s) ou emplacement(s) pas encore placé(s).</small>
 				{/if}
 			</p>
+			<!-- Un jardin encore presque vide : les prochaines étapes, à cocher -->
+			<FirstSteps
+				{gardenId}
+				{plan}
+				ondraw={() => {
+					selectedKey = 'outline'; // « Modifier le plan », le contour déjà choisi
+					startEditing();
+				}}
+			/>
 		{/if}
 		</div>
 
