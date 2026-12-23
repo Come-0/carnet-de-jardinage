@@ -10,6 +10,7 @@
 	import { goto } from '$app/navigation';
 	import type { PageProps } from './$types';
 	import { session } from '#lib/session.svelte.ts';
+	import { getWatering, saveWatering, type WateringSettings } from '#lib/data/watering.ts';
 	import {
 		getGarden,
 		updateGarden,
@@ -87,9 +88,27 @@
 	let inviteBusy = $state(false);
 
 	// Charge le jardin, ses zones, ses emplacements et ses membres
+	// Le rappel d'arrosage par temps chaud et sec (null : script 18 pas encore lancé)
+	let watering = $state<WateringSettings | null>(null);
+	async function handleSaveWatering(event: SubmitEvent) {
+		event.preventDefault();
+		if (!watering) return;
+		try {
+			await saveWatering(gardenId, {
+				watering_alert: watering.watering_alert,
+				watering_days: watering.watering_days,
+				watering_min_temp: watering.watering_min_temp
+			});
+			message = watering.watering_alert ? "Rappel d'arrosage enregistré." : "Rappel d'arrosage désactivé.";
+		} catch (error) {
+			message = (error as Error).message;
+		}
+	}
+
 	async function load() {
 		try {
 			garden = await getGarden(gardenId);
+			watering = await getWatering(gardenId);
 			zones = await listZones(gardenId);
 			locations = await listLocations(gardenId);
 			substrates = await listSubstrates();
@@ -325,6 +344,31 @@
 		</ul>
 	{/if}
 
+	{#if watering}
+		<h2>Rappel d'arrosage</h2>
+		<form class="watering" onsubmit={handleSaveWatering}>
+			<label class="inline">
+				<input type="checkbox" bind:checked={watering.watering_alert} />
+				Me rappeler d'arroser quand il fait chaud et sec
+			</label>
+			{#if watering.watering_alert}
+				<p class="row">
+					Après
+					<input type="number" min="1" max="14" bind:value={watering.watering_days} required />
+					jours de suite sans pluie et à au moins
+					<input type="number" min="10" max="45" bind:value={watering.watering_min_temp} required />
+					°C.
+				</p>
+				<small>
+					Le rappel s'affiche en haut du plan et dans la notification du matin. Dès qu'un membre
+					du jardin touche « J'ai arrosé », il s'arrête pour tout le monde. Il faut que la commune
+					du jardin soit indiquée, pour la météo.
+				</small>
+			{/if}
+			<div><button type="submit">Enregistrer</button></div>
+		</form>
+	{/if}
+
 	<h2>Zones</h2>
 	{#if zones.length > 0}
 		<ul class="rows">
@@ -505,6 +549,28 @@
 {/if}
 
 <style>
+	.watering {
+		display: grid;
+		gap: 0.5rem;
+	}
+	.watering .inline {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.watering .row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		margin: 0;
+	}
+	.watering .row input {
+		width: 4.5rem;
+	}
+	.watering small {
+		color: var(--muted);
+	}
 	/* Un élément en cours de modification : son formulaire, puis « Supprimer » */
 	.editing {
 		padding: 0 0.9rem 0.9rem;

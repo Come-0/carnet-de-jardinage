@@ -281,6 +281,18 @@
 		return result;
 	});
 
+	// L'ordre de dessin des plantations : les plus grandes d'abord, les petites
+	// par-dessus. En SVG, ce qui est dessiné en dernier est au-dessus, et c'est
+	// aussi lui qui reçoit le toucher : sans ce tri, un petit pied de pleine terre
+	// sous un grand rang de petits pois ne pouvait pas être sélectionné.
+	const drawOrder = $derived(
+		[...plantingDrawings].sort((a, b) => {
+			const boxA = bounds(a.shape);
+			const boxB = bounds(b.shape);
+			return boxB.w * boxB.h - boxA.w * boxA.h;
+		})
+	);
+
 	// Une photo n'apparaît dans une plantation que si celle-ci fait au moins
 	// 56 pixels à l'écran : de loin, le plan reste lisible ; en zoomant, les photos viennent
 	function showsPhoto(shape: Shape): boolean {
@@ -1266,8 +1278,14 @@
 				{/if}
 			{/each}
 
-			<!-- Les plantations, par-dessus ; les prévues en pointillés -->
-			{#each plantingDrawings as drawing (drawing.key)}
+			<!--
+				Les plantations, par-dessus ; les prévues en pointillés. Les plus grandes
+				d'abord (voir drawOrder) : un petit pied posé sur un grand rang reste
+				visible et se touche. Chacune suivie de sa photo, quand on a assez zoomé :
+				découpée à la forme de la plantation par un pochoir (clipPath) ;
+				« slice » remplit la forme en coupant ce qui dépasse, sans déformer.
+			-->
+			{#each drawOrder as drawing (drawing.key)}
 				{#if !hidden(drawing.item) && !hidden({ kind: 'locations', id: drawing.locationId })}
 					{@render drawShape(
 						inked(drawing.shape),
@@ -1276,14 +1294,6 @@
 						selected?.kind === 'plantings' && drawing.ids.includes(selected.id)
 					)}
 				{/if}
-			{/each}
-
-			<!--
-				Les photos, dans leur plantation, quand on a assez zoomé. Chacune est
-				découpée à la forme de sa plantation par un pochoir (clipPath) ;
-				« slice » remplit la forme en coupant ce qui dépasse, sans déformer.
-			-->
-			{#each plantingDrawings as drawing (drawing.key)}
 				{@const photo = drawing.ids.length === 1 ? photos[drawing.ids[0]] : undefined}
 				{#if photo && showsPhoto(drawing.shape) && !hidden(drawing.item) && drawing.locationId !== calloutLocation?.id}
 					{@const box = bounds(drawing.shape)}

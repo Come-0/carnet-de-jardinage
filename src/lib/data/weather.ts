@@ -4,7 +4,7 @@
 //   - on demande les températures min et max des 7 prochains jours ;
 //   - on les compare à ce que supportent les plantes en place.
 import { supabase } from './supabase';
-import type { DayForecast, PlantLimits } from '../weather-alerts.ts';
+import type { DayForecast, PlantLimits, RainDay } from '../weather-alerts.ts';
 
 type Position = { latitude: number; longitude: number; town: string };
 
@@ -56,24 +56,27 @@ export async function findTown(town: string): Promise<{ latitude: number; longit
 	return found ? { latitude: found.latitude, longitude: found.longitude } : null;
 }
 
-// Les prévisions des 7 prochains jours. Gardées une heure en mémoire : inutile de
+// La météo des 7 jours passés (pour le rappel d'arrosage : a-t-il plu ?) et les
+// prévisions des 7 prochains jours. Gardée une heure en mémoire : inutile de
 // redemander à chaque changement de page.
-const cache = new Map<string, { at: number; days: DayForecast[] }>();
-export async function forecast(latitude: number, longitude: number): Promise<DayForecast[]> {
+type WeatherDay = DayForecast & RainDay;
+const cache = new Map<string, { at: number; days: WeatherDay[] }>();
+export async function forecast(latitude: number, longitude: number): Promise<WeatherDay[]> {
 	const key = `${latitude.toFixed(2)},${longitude.toFixed(2)}`;
 	const hit = cache.get(key);
 	if (hit && Date.now() - hit.at < 3_600_000) return hit.days;
 	const url =
 		`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
-		'&daily=temperature_2m_min,temperature_2m_max&timezone=auto&forecast_days=7';
+		'&daily=temperature_2m_min,temperature_2m_max,precipitation_sum&timezone=auto&past_days=7&forecast_days=7';
 	const response = await fetch(url);
 	if (!response.ok) throw new Error('Météo indisponible pour le moment.');
 	const daily = (await response.json()).daily;
-	// Open-Meteo renvoie trois listes parallèles : les dates, les min, les max
-	const days: DayForecast[] = daily.time.map((day: string, i: number) => ({
+	// Open-Meteo renvoie des listes parallèles : les dates, les min, les max, la pluie
+	const days: WeatherDay[] = daily.time.map((day: string, i: number) => ({
 		day,
 		min: daily.temperature_2m_min[i],
-		max: daily.temperature_2m_max[i]
+		max: daily.temperature_2m_max[i],
+		rain: daily.precipitation_sum?.[i] ?? 0
 	}));
 	cache.set(key, { at: Date.now(), days });
 	return days;

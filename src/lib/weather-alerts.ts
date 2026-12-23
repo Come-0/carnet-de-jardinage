@@ -56,3 +56,33 @@ export function weatherAlerts(
 	const order = (a: PlantAlert, b: PlantAlert) => a.day.localeCompare(b.day) || a.name.localeCompare(b.name, 'fr');
 	return { cold: cold.sort(order), heat: heat.sort(order) };
 }
+
+// --- Le rappel d'arrosage ---
+
+// Une journée avec sa pluie (mm). Les prévisions donnent aussi les jours passés.
+export type RainDay = { day: string; max: number; rain: number };
+
+// En dessous de 2 mm, une pluie ne compte pas : elle ne mouille que la surface
+export const RAIN_MM = 2;
+
+// Combien de jours de suite, en remontant depuis aujourd'hui, ont été chauds (au
+// moins minTemp) et secs (moins de 2 mm de pluie) ? Une pluie, un jour plus frais
+// ou un arrosage signalé arrêtent le compte. hottest : la plus forte chaleur de la série.
+export function dryStreak(
+	days: RainDay[],
+	today: string,
+	lastWatered: string | null,
+	minTemp: number
+): { streak: number; hottest: number } {
+	let streak = 0;
+	let hottest = -Infinity;
+	// Du plus récent au plus ancien, sans les jours à venir
+	const past = days.filter((d) => d.day <= today).sort((a, b) => b.day.localeCompare(a.day));
+	for (const d of past) {
+		if (lastWatered && d.day <= lastWatered) break; // arrosé ce jour-là (ou après)
+		if (d.rain >= RAIN_MM || d.max < minTemp) break;
+		streak++;
+		hottest = Math.max(hottest, d.max);
+	}
+	return { streak, hottest };
+}

@@ -9,7 +9,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { gardenPosition, forecast, plantLimits, TownNotFound } from '#lib/data/weather.ts';
-	import { weatherAlerts, type DayForecast, type PlantAlert } from '#lib/weather-alerts.ts';
+	import { weatherAlerts, dryStreak, type DayForecast, type PlantAlert } from '#lib/weather-alerts.ts';
+	import { getWatering, markWatered } from '#lib/data/watering.ts';
 	import { today } from '#lib/format.ts';
 	import Icon from './Icon.svelte';
 	import ProtectForm from './ProtectForm.svelte';
@@ -24,6 +25,10 @@
 	let unknownTown = $state(''); // la commune indiquée, introuvable
 	let protectedAtRisk = $state<string[]>([]); // protégées du froid, qui auraient eu une alerte
 	let protecting = $state(''); // la plante dont le formulaire « Protégée » est ouvert
+	// Le rappel d'arrosage : null s'il n'y a rien à rappeler
+	let dry = $state<{ streak: number; hottest: number } | null>(null);
+	let wateredMessage = $state('');
+	let wateringBusy = $state(false);
 
 	async function load(id: string) {
 		const position = await gardenPosition(id);
@@ -32,9 +37,20 @@
 			return;
 		}
 		town = position.town;
-		const [week, plants] = await Promise.all([forecast(position.latitude, position.longitude), plantLimits(id, today())]);
+		const [all, plants, watering] = await Promise.all([
+			forecast(position.latitude, position.longitude),
+			plantLimits(id, today()),
+			getWatering(id)
+		]);
+		// Les alertes regardent les jours à venir ; le rappel d'arrosage, les jours passés
+		const week = all.filter((d) => d.day >= today());
 		days = week;
 		({ cold, heat } = weatherAlerts(week, plants));
+		dry = null;
+		if (watering?.watering_alert) {
+			const found = dryStreak(all, today(), watering.last_watered_on, watering.watering_min_temp);
+			if (found.streak >= watering.watering_days) dry = found;
+		}
 		// Les plantes protégées qui auraient eu froid : on le rappelle discrètement
 		protectedAtRisk = [
 			...new Set(plants.filter((p) => p.coldProtected && p.min !== null && week.some((d) => d.min < p.min!)).map((p) => p.name))
@@ -49,6 +65,8 @@
 		heat = [];
 		missingTown = false;
 		unknownTown = '';
+		dry = null;
+		wateredMessage = '';
 		load(id).catch((error) => {
 			if (error instanceof TownNotFound) unknownTown = error.message;
 			// Sinon (sans réseau, ou avant le script 13) : pas de météo, sans message
@@ -67,7 +85,33 @@
 	// (\u00a0 : une espace insécable, pour que « °C » ne parte pas seul à la ligne)
 	const deg = (t: number) => `${Math.round(t)}`.replace('-', '−') + '\u00a0°C';
 	const todayForecast = $derived(days.find((d) => d.day === today()) ?? days[0]);
+
+	// « J'ai arrosé » : noté pour le jardin, le rappel tombe pour tous ses membres
+	async function watered() {
+		wateringBusy = true;
+		try {
+			await markWatered(gardenId, today());
+			dry = null;
+			wateredMessage = "Arrosage noté : le rappel s'arrête pour tout le monde.";
+		} catch (error) {
+			wateredMessage = (error as Error).message;
+		} finally {
+			wateringBusy = false;
+		}
+	}
 </script>
+
+<!-- Le rappel d'arrosage, pour tout le jardin -->
+{#if dry}
+	<section class="alert watering" aria-label="Rappel d'arrosage">
+		<p>
+			<strong>Arrosage :</strong> {dry.streak} jours chauds et secs de suite (jusqu'à {deg(dry.hottest)}).
+		</p>
+		<button type="button" class="secondary small" disabled={wateringBusy} onclick={watered}>J'ai arrosé</button>
+	</section>
+{:else if wateredMessage}
+	<p class="hint" role="status">{wateredMessage}</p>
+{/if}
 
 <!-- La semaine, repliée : un toucher la déplie (dans l'alerte s'il y en a une) -->
 {#snippet week()}
@@ -151,6 +195,12 @@
 	}
 	.alert p {
 		margin: 0.2rem 0;
+	}
+	.watering {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
 	}
 	.cold {
 		margin: 0;

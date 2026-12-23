@@ -152,7 +152,7 @@ export function nextDue(task: Task): string | null {
 	return next;
 }
 
-type Day = { day: string; min: number; max: number };
+type Day = { day: string; min: number; max: number; rain?: number };
 type Plant = { name: string; min: number | null; max: number | null; coldProtected?: boolean };
 type Alert = { name: string; day: string; temp: number };
 
@@ -173,6 +173,21 @@ export function weatherAlerts(days: Day[], plants: Plant[]): { cold: Alert[]; he
 	return { cold: cold.sort(order), heat: heat.sort(order) };
 }
 
+// Le rappel d'arrosage : combien de jours de suite chauds (≥ minTemp) et secs
+// (moins de 2 mm de pluie), en remontant depuis aujourd'hui, depuis le dernier arrosage
+export function dryStreak(days: Day[], today: string, lastWatered: string | null, minTemp: number): { streak: number; hottest: number } {
+	let streak = 0;
+	let hottest = -Infinity;
+	const past = days.filter((d) => d.day <= today).sort((a, b) => b.day.localeCompare(a.day));
+	for (const d of past) {
+		if (lastWatered && d.day <= lastWatered) break;
+		if ((d.rain ?? 0) >= 2 || d.max < minTemp) break;
+		streak++;
+		hottest = Math.max(hottest, d.max);
+	}
+	return { streak, hottest };
+}
+
 // La date et l'heure locales d'un fuseau horaire : { day: '2026-12-21', hour: 10 }
 export function localNow(timeZone: string, now = new Date()): { day: string; hour: number } {
 	const parts = Object.fromEntries(
@@ -187,7 +202,7 @@ const deg = (t: number) => `${Math.round(t)}`.replace('-', '−') + '\u00a0°C';
 function dayName(day: string, today: string): string {
 	if (day === today) return "aujourd'hui";
 	if (day === addDays(today, 1)) return 'demain';
-	return new Date(`${day}T12:00:00Z`).toLocaleDateString('fr-FR', { weekday: 'long', timeZone: 'UTC' });
+	return new Date(`${day}T12:00:00Z`).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', timeZone: 'UTC' });
 }
 
 // Le texte de la notification pour un jardin (null : rien à signaler)
@@ -196,9 +211,11 @@ export function gardenSummary(
 	names: Record<string, string>,
 	alerts: { cold: Alert[]; heat: Alert[] },
 	today: string,
-	toPlant: string[] = [] // les plantations prévues pour aujourd'hui (ou avant)
+	toPlant: string[] = [], // les plantations prévues pour aujourd'hui (ou avant)
+	dry: { streak: number; hottest: number } | null = null // le rappel d'arrosage, s'il y a lieu
 ): string | null {
 	const lines: string[] = [];
+	if (dry) lines.push(`Arrosage : ${dry.streak} jours chauds et secs de suite (jusqu'à ${deg(dry.hottest)})`);
 	if (toPlant.length > 0) lines.push('À planter : ' + toPlant.join(', '));
 	const due = tasks.filter((t) => {
 		const next = nextDue(t);
@@ -240,9 +257,14 @@ const inList = (ids: string[]) => `in.(${ids.join(',')})`;
 async function forecast(latitude: number, longitude: number): Promise<Day[]> {
 	const url =
 		`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
-		'&daily=temperature_2m_min,temperature_2m_max&timezone=auto&forecast_days=7';
+		'&daily=temperature_2m_min,temperature_2m_max,precipitation_sum&timezone=auto&past_days=7&forecast_days=7';
 	const daily = (await (await fetch(url)).json()).daily;
-	return daily.time.map((day: string, i: number) => ({ day, min: daily.temperature_2m_min[i], max: daily.temperature_2m_max[i] }));
+	return daily.time.map((day: string, i: number) => ({
+		day,
+		min: daily.temperature_2m_min[i],
+		max: daily.temperature_2m_max[i],
+		rain: daily.precipitation_sum?.[i] ?? 0
+	}));
 }
 
 // Le message du jour pour une personne : un jardin, ou plusieurs (chacun nommé)
@@ -250,8 +272,17 @@ async function messageFor(userId: string, today: string): Promise<{ body: string
 	const memberships: { garden_id: string }[] = await db(`garden_members?select=garden_id&user_id=eq.${userId}`);
 	const ids = memberships.map((m) => m.garden_id);
 	if (ids.length === 0) return null;
-	const gardens: { id: string; name: string; latitude: number | null; longitude: number | null }[] = await db(
-		`gardens?select=id,name,latitude,longitude&id=${inList(ids)}`
+	const gardens: {
+		id: string;
+		name: string;
+		latitude: number | null;
+		longitude: number | null;
+		watering_alert: boolean;
+		watering_days: number;
+		watering_min_temp: number;
+		last_watered_on: string | null;
+	}[] = await db(
+		`gardens?select=id,name,latitude,longitude,watering_alert,watering_days,watering_min_temp,last_watered_on&id=${inList(ids)}`
 	);
 	const tasks: Task[] = await db(`tasks?select=*&garden_id=${inList(ids)}`);
 	const plantings = await db(
@@ -266,6 +297,7 @@ async function messageFor(userId: string, today: string): Promise<{ body: string
 	let firstGarden = '';
 	for (const garden of gardens) {
 		let alerts = { cold: [] as Alert[], heat: [] as Alert[] };
+		let dry: { streak: number; hottest: number } | null = null;
 		if (garden.latitude !== null && garden.longitude !== null) {
 			const plants: Plant[] = plantings
 				// deno-lint-ignore no-explicit-any
@@ -277,9 +309,15 @@ async function messageFor(userId: string, today: string): Promise<{ body: string
 					max: p.variety.max_temp_c === null ? null : Number(p.variety.max_temp_c),
 					coldProtected: !!p.protected_until && p.protected_until >= today
 				}));
-			if (plants.some((p) => p.min !== null || p.max !== null)) {
+			// La météo n'est demandée que si elle sert : des plantes à surveiller, ou l'arrosage
+			if (plants.some((p) => p.min !== null || p.max !== null) || garden.watering_alert) {
 				try {
-					alerts = weatherAlerts(await forecast(garden.latitude, garden.longitude), plants);
+					const days = await forecast(garden.latitude, garden.longitude);
+					alerts = weatherAlerts(days.filter((d) => d.day >= today), plants);
+					if (garden.watering_alert) {
+						const found = dryStreak(days, today, garden.last_watered_on, Number(garden.watering_min_temp));
+						if (found.streak >= garden.watering_days) dry = found;
+					}
 				} catch {
 					// Météo indisponible : on envoie quand même les tâches
 				}
@@ -291,7 +329,7 @@ async function messageFor(userId: string, today: string): Promise<{ body: string
 			.filter((p: any) => p.garden_id === garden.id && p.status === 'planned' && p.planted_on <= today)
 			// deno-lint-ignore no-explicit-any
 			.map((p: any) => (p.location?.name ? `${nameOf(p)} (${p.location.name})` : nameOf(p)));
-		const summary = gardenSummary(tasks.filter((t) => t.garden_id === garden.id), names, alerts, today, toPlant);
+		const summary = gardenSummary(tasks.filter((t) => t.garden_id === garden.id), names, alerts, today, toPlant, dry);
 		if (!summary) continue;
 		if (!firstGarden) firstGarden = garden.id;
 		parts.push(gardens.length > 1 ? `${garden.name}\n${summary}` : summary);
